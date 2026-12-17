@@ -1,5 +1,7 @@
 package com.dustan.speak
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.app.Activity
@@ -81,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -139,6 +142,9 @@ private var Scrim = Color(0x99000000)
 private var Amber = Color(0xFFE8B34B)
 private var AmberFill = Color(0xFFE8B34B)
 private var OnAmber = Color(0xFF241A00)
+// Blue underlined link in the update dialogs (official-site
+// fallback when the in-app download cannot get through).
+private var LinkBlue = Color(0xFF7FB2F0)
 // Green tick used only by the permission-complete celebration card.
 private var DoneGreen = Color(0xFF5EC77A)
 private var OnDoneGreen = Color(0xFF0B2412)
@@ -162,6 +168,7 @@ private fun applyPalette(dark: Boolean) {
         SwitchOnTrack = Color(0xFFD7DBE2); SwitchOnThumb = Color(0xFF11141A)
         SwitchOffThumb = Color(0xFF9AA3B2); Faint = Color(0xFF8E97A6)
         SearchBg = Color(0x1AFFFFFF); Scrim = Color(0x99000000)
+        LinkBlue = Color(0xFF7FB2F0)
         Amber = Color(0xFFE8B34B); DoneGreen = Color(0xFF5EC77A)
         OnDoneGreen = Color(0xFF0B2412)
     } else {
@@ -181,6 +188,7 @@ private fun applyPalette(dark: Boolean) {
         SwitchOnTrack = Color(0xFF39424E); SwitchOnThumb = Color(0xFFFFFFFF)
         SwitchOffThumb = Color(0xFFFFFFFF); Faint = Color(0xFF6B7684)
         SearchBg = Color(0xB3FFFFFF); Scrim = Color(0x59000000)
+        LinkBlue = Color(0xFF2F6FCE)
         Amber = Color(0xFF8A5E00); DoneGreen = Color(0xFF1E7A3C)
         OnDoneGreen = Color(0xFFFFFFFF)
     }
@@ -1391,6 +1399,36 @@ private fun UpdateDialog(
     onOpenInstallPermission: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    // Official-site fallback link (downloading / download-failed):
+    // copy the app name first, show 已复制 for a moment so the user
+    // knows it copied, then open the site in the browser. Guarded
+    // against repeat taps; it never cancels an ongoing download.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+    var openingSite by remember { mutableStateOf(false) }
+    val onOfficialSiteLink: () -> Unit = {
+        if (!openingSite) {
+            openingSite = true
+            try {
+                val clipboard = context.getSystemService(
+                    Context.CLIPBOARD_SERVICE
+                ) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText("DustSpeak", "DustSpeak")
+                )
+            } catch (e: Exception) {
+                // Clipboard unavailable; still open the site.
+            }
+            copied = true
+            scope.launch {
+                delay(1500)
+                openOfficialWebsite(context)
+                copied = false
+                openingSite = false
+            }
+        }
+    }
     Box(
         modifier = Modifier.fillMaxSize()
             .background(Scrim)
@@ -1542,7 +1580,7 @@ private fun UpdateDialog(
                 UpdatePhase.CHECKING -> Unit
                 UpdatePhase.DOWNLOADING -> {
                     UpdateSecondaryButton("取消下载", onCancelDownload)
-                    Spacer(Modifier.height(6.dp))
+                    OfficialSiteUpdateLink(copied, onOfficialSiteLink)
                 }
                 UpdatePhase.DOWNLOAD_FAILED -> {
                     UpdatePrimaryButton("重新下载", onRetryDownload)
@@ -1553,6 +1591,7 @@ private fun UpdateDialog(
                         modifier = Modifier.clickable { onDismiss() }
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     )
+                    OfficialSiteUpdateLink(copied, onOfficialSiteLink)
                 }
                 UpdatePhase.NEED_INSTALL_PERMISSION -> {
                     UpdatePrimaryButton("去开启", onOpenInstallPermission)
@@ -1606,6 +1645,24 @@ private fun UpdateSecondaryButton(text: String, onClick: () -> Unit) {
     ) {
         Text(text, color = Ink, fontSize = 16.sp)
     }
+}
+
+/**
+ * Small blue underlined link under the update dialog buttons, for
+ * users whose network cannot reach the in-app download. Tapping
+ * copies "DustSpeak", shows 已复制 here for ~1.5s, then opens the
+ * official site. Padding keeps the touch target comfortable.
+ */
+@Composable
+private fun OfficialSiteUpdateLink(copied: Boolean, onClick: () -> Unit) {
+    Text(
+        if (copied) "已复制" else "无法更新？去官网搜索 DustSpeak 下载 ›",
+        color = LinkBlue,
+        fontSize = 13.sp,
+        textDecoration = if (copied) null else TextDecoration.Underline,
+        modifier = Modifier.clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    )
 }
 
 @Composable
