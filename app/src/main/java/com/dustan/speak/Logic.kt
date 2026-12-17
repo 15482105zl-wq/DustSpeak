@@ -8,6 +8,14 @@ package com.dustan.speak
  */
 object Logic {
 
+    /** Theme mode: 0 follow system, 1 light, 2 dark. */
+    fun resolveDarkTheme(themeMode: Int, systemDark: Boolean): Boolean =
+        when (themeMode) {
+            1 -> false
+            2 -> true
+            else -> systemDark
+        }
+
     /** Shake sensitivity mapping kept from DustSkip / Voice Notify.
      *  DustSpeak's middle setting is sensitivity 80 (threshold 20):
      *  one deliberate shake stops speech, low/high are unchanged. */

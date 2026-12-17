@@ -413,4 +413,13 @@ class LogicTest {
         assertEquals(1.15f, huge.fontFactor * 1.3f, 0.02f)
         assertTrue(Logic.homePortraitFixedHeight(huge) <= 873f)
     }
+
+    @Test
+    fun themeModeResolution() {
+        assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
+        assertFalse(Logic.resolveDarkTheme(0, systemDark = false))
+        assertFalse(Logic.resolveDarkTheme(1, systemDark = true))
+        assertTrue(Logic.resolveDarkTheme(2, systemDark = false))
+        assertTrue(Logic.resolveDarkTheme(9, systemDark = true))
+    }
 }

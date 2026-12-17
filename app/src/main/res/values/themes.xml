@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.DustSpeak" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0E0F11</item>
-        <item name="android:statusBarColor">#0E0F11</item>
-        <item name="android:navigationBarColor">#0E0F11</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#EDF1F6</item>
+        <item name="android:statusBarColor">#EDF1F6</item>
+        <item name="android:navigationBarColor">#EDF1F6</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

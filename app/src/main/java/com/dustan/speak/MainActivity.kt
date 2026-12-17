@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -57,8 +58,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -96,23 +100,90 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Fixed quiet dark palette from the design specification.
-private val Bg = Color(0xFF0E0F11)
-private val Ink = Color(0xFFE8E6E1)
-private val Muted = Color(0xFF9A9DA3)
-private val Silver = Color(0xFFC9CCD1)
-private val Line = Color(0xFF26282C)
-private val Panel = Color(0xFF16181B)
-private val InnerCircle = Color(0xFF181A1D)
-private val BorderStrong = Color(0xFF3A3D43)
-private val SwitchOffTrack = Color(0xFF33363B)
-private val Faint = Color(0xFF85888E)
-private val SearchBg = Color(0xFF15171A)
-// Amber accent used only by the permission guide dialog, so it stands
-// out against the otherwise black-and-white interface.
-private val Amber = Color(0xFFE8B34B)
+// Liquid-glass palette from boss's template: light blue-grey
+// gradient with white glass by day, deep blue-black gradient with
+// glowing dark glass by night. Theme follows the system by
+// default; the user can pin light or dark in settings. These are
+// vars swapped by applyPalette() before composition; the theme
+// mode state in the root triggers recomposition on change.
+private var DarkTheme = true
+private var Bg = Color(0xFF0E0F11)
+private var BgGradient = listOf(Color(0xFF1B2637), Color(0xFF10141D), Color(0xFF1D1729))
+private var Ink = Color(0xFFF2F3F5)
+private var Muted = Color(0xFFAEB6C2)
+private var Silver = Color(0xFFD7DBE2)
+private var OnSilver = Color(0xFF11141A)
+private var Line = Color(0x24FFFFFF)
+private var Panel = Color(0xFF1C2230)
+private var InnerCircle = Color(0xFF2A3444)
+private var CircleBrush = Brush.verticalGradient(
+    listOf(Color(0xFF39465C), Color(0xFF232C3D))
+)
+private var CircleOuter = Color(0x14FFFFFF)
+private var GlassCard = Color(0x8C2A2338)
+private var GlassBorder = Color(0x2EFFFFFF)
+private var CapsuleBg = Color(0x1AFFFFFF)
+private var BorderStrong = Color(0x40FFFFFF)
+private var SwitchOffTrack = Color(0xFF3A4150)
+private var SwitchOnTrack = Color(0xFFD7DBE2)
+private var SwitchOnThumb = Color(0xFF11141A)
+private var SwitchOffThumb = Color(0xFF9AA3B2)
+private var Faint = Color(0xFF8E97A6)
+private var SearchBg = Color(0x1AFFFFFF)
+private var Scrim = Color(0x99000000)
+// Amber accent used only by the permission guide dialog, so it
+// stands out in both themes; the text/border shade deepens in
+// light mode so it stays readable on white glass.
+private var Amber = Color(0xFFE8B34B)
+private var AmberFill = Color(0xFFE8B34B)
+private var OnAmber = Color(0xFF241A00)
 // Green tick used only by the permission-complete celebration card.
-private val DoneGreen = Color(0xFF5EC77A)
+private var DoneGreen = Color(0xFF5EC77A)
+private var OnDoneGreen = Color(0xFF0B2412)
+
+private fun applyPalette(dark: Boolean) {
+    DarkTheme = dark
+    if (dark) {
+        Bg = Color(0xFF0E0F11)
+        BgGradient = listOf(Color(0xFF1B2637), Color(0xFF10141D), Color(0xFF1D1729))
+        Ink = Color(0xFFF2F3F5); Muted = Color(0xFFAEB6C2)
+        Silver = Color(0xFFD7DBE2); OnSilver = Color(0xFF11141A)
+        Line = Color(0x24FFFFFF); Panel = Color(0xFF1C2230)
+        InnerCircle = Color(0xFF2A3444)
+        CircleBrush = Brush.verticalGradient(
+            listOf(Color(0xFF39465C), Color(0xFF232C3D))
+        )
+        CircleOuter = Color(0x14FFFFFF)
+        GlassCard = Color(0x8C2A2338); GlassBorder = Color(0x2EFFFFFF)
+        CapsuleBg = Color(0x1AFFFFFF); BorderStrong = Color(0x40FFFFFF)
+        SwitchOffTrack = Color(0xFF3A4150)
+        SwitchOnTrack = Color(0xFFD7DBE2); SwitchOnThumb = Color(0xFF11141A)
+        SwitchOffThumb = Color(0xFF9AA3B2); Faint = Color(0xFF8E97A6)
+        SearchBg = Color(0x1AFFFFFF); Scrim = Color(0x99000000)
+        Amber = Color(0xFFE8B34B); DoneGreen = Color(0xFF5EC77A)
+        OnDoneGreen = Color(0xFF0B2412)
+    } else {
+        Bg = Color(0xFFEDF1F6)
+        BgGradient = listOf(Color(0xFFF3F6F9), Color(0xFFD9E7F3), Color(0xFFE7E1F1))
+        Ink = Color(0xFF1B2430); Muted = Color(0xFF55606D)
+        Silver = Color(0xFF39424E); OnSilver = Color(0xFFFFFFFF)
+        Line = Color(0x1F1B2430); Panel = Color(0xFFF7F9FC)
+        InnerCircle = Color(0xFFFFFFFF)
+        CircleBrush = Brush.verticalGradient(
+            listOf(Color(0xFFFFFFFF), Color(0xFFF4F7FA))
+        )
+        CircleOuter = Color(0x73FFFFFF)
+        GlassCard = Color(0x8CFFFFFF); GlassBorder = Color(0xD9FFFFFF)
+        CapsuleBg = Color(0xBFFFFFFF); BorderStrong = Color(0xFFC3CCD8)
+        SwitchOffTrack = Color(0xFFC9D2DE)
+        SwitchOnTrack = Color(0xFF39424E); SwitchOnThumb = Color(0xFFFFFFFF)
+        SwitchOffThumb = Color(0xFFFFFFFF); Faint = Color(0xFF6B7684)
+        SearchBg = Color(0xB3FFFFFF); Scrim = Color(0x59000000)
+        Amber = Color(0xFF8A5E00); DoneGreen = Color(0xFF1E7A3C)
+        OnDoneGreen = Color(0xFFFFFFFF)
+    }
+    AmberFill = Color(0xFFE8B34B); OnAmber = Color(0xFF241A00)
+}
 
 private enum class Screen { HOME, APPS, SETTINGS, HISTORY, ABOUT, TUTORIAL }
 
@@ -131,23 +202,46 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
+            val context = LocalContext.current
+            var themeMode by remember {
+                mutableStateOf(Prefs.themeMode(context))
+            }
+            val systemDark = isSystemInDarkTheme()
+            val dark = Logic.resolveDarkTheme(themeMode, systemDark)
+            applyPalette(dark)
+            val window = (context as? android.app.Activity)?.window
+            SideEffect {
+                window?.let {
+                    val controller = androidx.core.view.WindowCompat
+                        .getInsetsController(it, it.decorView)
+                    controller.isAppearanceLightStatusBars = !dark
+                    controller.isAppearanceLightNavigationBars = !dark
+                }
+            }
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = Bg,
-                    surface = Panel,
-                    onBackground = Ink,
-                    onSurface = Ink,
-                    primary = Silver,
-                    onPrimary = Bg
+                colorScheme = if (dark) darkColorScheme(
+                    background = Bg, surface = Panel,
+                    onBackground = Ink, onSurface = Ink,
+                    primary = Silver, onPrimary = OnSilver
+                ) else lightColorScheme(
+                    background = Bg, surface = Panel,
+                    onBackground = Ink, onSurface = Ink,
+                    primary = Silver, onPrimary = OnSilver
                 )
             ) {
-                Surface(
+                Box(
                     modifier = Modifier.fillMaxSize()
+                        .background(Brush.linearGradient(BgGradient))
                         .statusBarsPadding()
-                        .navigationBarsPadding(),
-                    color = Bg
+                        .navigationBarsPadding()
                 ) {
-                    DustSpeakApp()
+                    DustSpeakApp(
+                        themeMode = themeMode,
+                        onThemeMode = { mode ->
+                            themeMode = mode
+                            Prefs.setThemeMode(context, mode)
+                        }
+                    )
                 }
             }
         }
@@ -155,7 +249,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DustSpeakApp() {
+private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
     val context = LocalContext.current
     var screen by remember { mutableStateOf(Screen.HOME) }
 
@@ -510,7 +604,9 @@ private fun DustSpeakApp() {
             onOpenHistory = { screen = Screen.HISTORY },
             onOpenAbout = { screen = Screen.ABOUT },
             onOpenTutorial = { screen = Screen.TUTORIAL },
-            onCheckUpdate = { checkUpdateManually() }
+            onCheckUpdate = { checkUpdateManually() },
+            themeMode = themeMode,
+            onThemeMode = onThemeMode
         )
 
         Screen.TUTORIAL -> TutorialScreen(
@@ -693,9 +789,10 @@ private fun HomeScreen(
             Box(
                 modifier = Modifier.size(m.circleDp.dp)
                     .clip(CircleShape)
+                    .background(CircleOuter)
                     .border(
                         width = 1.dp,
-                        color = if (permissionGranted && masterEnabled) Silver else Line,
+                        color = if (permissionGranted && masterEnabled) GlassBorder else Line,
                         shape = CircleShape
                     )
                     .clickable {
@@ -706,7 +803,8 @@ private fun HomeScreen(
             ) {
                 Box(
                     modifier = Modifier.size((m.circleDp * 0.84f).dp)
-                        .clip(CircleShape).background(InnerCircle),
+                        .clip(CircleShape).background(CircleBrush)
+                        .border(1.dp, GlassBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -740,6 +838,13 @@ private fun HomeScreen(
         }
 
         val rows: @Composable () -> Unit = {
+          Column(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape((24 * s).dp))
+                .background(GlassCard)
+                .border(1.dp, GlassBorder, RoundedCornerShape((24 * s).dp))
+                .padding(horizontal = (18 * s).dp)
+          ) {
             NavRow(
                 title = "念哪些应用",
                 subtitle = if (selectedCount == 0) "还没勾应用，点这里选微信这些" else "只念你勾选的，其他一律安静",
@@ -783,13 +888,15 @@ private fun HomeScreen(
                 descSize = descSize,
                 dimmed = !permissionGranted
             )
+          }
         }
 
         val testButton: @Composable () -> Unit = {
             Box(
                 modifier = Modifier.fillMaxWidth().height(m.buttonDp.dp)
-                    .clip(RoundedCornerShape((8 * s).dp))
-                    .border(1.dp, BorderStrong, RoundedCornerShape((8 * s).dp))
+                    .clip(RoundedCornerShape((28 * s).dp))
+                    .background(GlassCard)
+                    .border(1.dp, GlassBorder, RoundedCornerShape((28 * s).dp))
                     .clickable { onTest() },
                 contentAlignment = Alignment.Center
             ) {
@@ -811,11 +918,15 @@ private fun HomeScreen(
                 ) {
                     Text(
                         "官方网站",
-                        color = Silver,
-                        fontSize = (15 * ff).sp,
+                        color = Ink,
+                        fontSize = (14 * ff).sp,
                         maxLines = 1,
-                        modifier = Modifier.clickable { openOfficialWebsite(context) }
-                            .padding(start = 16.dp, top = 10.dp, bottom = 10.dp)
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(CapsuleBg)
+                            .border(1.dp, GlassBorder, RoundedCornerShape(50))
+                            .clickable { openOfficialWebsite(context) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
 
@@ -941,7 +1052,7 @@ private fun PermissionGuideDialog(
 ) {
     Box(
         modifier = Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(Scrim)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1025,13 +1136,13 @@ private fun PermissionGuideDialog(
             Box(
                 modifier = Modifier.fillMaxWidth().height(52.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Amber)
+                    .background(AmberFill)
                     .clickable { onOpenAppDetails() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     "1 · 去应用信息解除限制",
-                    color = Bg,
+                    color = OnAmber,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1066,10 +1177,10 @@ private fun PermissionGuideDialog(
 private fun GuideStep(number: String, title: String, text: String) {
     Row(modifier = Modifier.fillMaxWidth()) {
         Box(
-            modifier = Modifier.size(22.dp).clip(CircleShape).background(Amber),
+            modifier = Modifier.size(22.dp).clip(CircleShape).background(AmberFill),
             contentAlignment = Alignment.Center
         ) {
-            Text(number, color = Bg, fontSize = 14.sp)
+            Text(number, color = OnAmber, fontSize = 14.sp)
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1120,7 +1231,7 @@ private fun CelebrateDialog(
     }
     Box(
         modifier = Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(Scrim)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1158,7 +1269,7 @@ private fun CelebrateDialog(
                         }
                         drawPath(
                             path = path,
-                            color = Bg,
+                            color = OnDoneGreen,
                             style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
                         )
                     }
@@ -1207,13 +1318,13 @@ private fun CelebrateDialog(
             Box(
                 modifier = Modifier.fillMaxWidth().height(56.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Amber)
+                    .background(AmberFill)
                     .clickable { onPrimary() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     primaryText,
-                    color = Bg,
+                    color = OnAmber,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1256,7 +1367,7 @@ private fun UpdateDialog(
 ) {
     Box(
         modifier = Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(Scrim)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1453,7 +1564,7 @@ private fun UpdatePrimaryButton(text: String, onClick: () -> Unit) {
     ) {
         Text(
             text,
-            color = Bg,
+            color = OnSilver,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold
         )
@@ -1490,7 +1601,7 @@ private fun ChecklistRow(
                     .background(DoneGreen),
                 contentAlignment = Alignment.Center
             ) {
-                Text("✓", color = Bg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("✓", color = OnDoneGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         } else {
             Box(
@@ -1775,7 +1886,7 @@ private fun QuietSwitch(
                 .background(
                     when {
                         !enabled -> SwitchOffTrack
-                        checked -> Silver
+                        checked -> SwitchOnTrack
                         else -> SwitchOffTrack
                     }
                 )
@@ -1787,8 +1898,8 @@ private fun QuietSwitch(
                     .background(
                         when {
                             !enabled -> Faint
-                            checked -> Bg
-                            else -> Muted
+                            checked -> SwitchOnThumb
+                            else -> SwitchOffThumb
                         }
                     )
             )
@@ -1965,7 +2076,9 @@ private fun SettingsScreen(
     onOpenHistory: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenTutorial: () -> Unit,
-    onCheckUpdate: () -> Unit
+    onCheckUpdate: () -> Unit,
+    themeMode: Int,
+    onThemeMode: (Int) -> Unit
 ) {
     val context = LocalContext.current
     var readMode by remember { mutableStateOf(Prefs.readMode(context)) }
@@ -2104,6 +2217,14 @@ private fun SettingsScreen(
                 onClick = { dialog = "shakeLevel" }
             )
 
+            SectionTitle("外观")
+            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
+                title = "主题",
+                subtitle = "白天浅色、晚上深色，或者固定一种",
+                value = themeModeLabel(themeMode),
+                onClick = { dialog = "themeMode" }
+            )
+
             SectionTitle("其他")
             NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
                 title = "使用教程",
@@ -2173,6 +2294,17 @@ private fun SettingsScreen(
             )
         }
 
+        "themeMode" -> ChoiceDialog(
+            title = "主题",
+            options = listOf("跟随系统", "浅色", "深色"),
+            selectedIndex = themeMode,
+            onDismiss = { dialog = null },
+            onPick = {
+                onThemeMode(it)
+                dialog = null
+            }
+        )
+
         "shakeLevel" -> ChoiceDialog(
             title = "摇一摇的力度",
             options = listOf("低", "中", "高"),
@@ -2210,6 +2342,12 @@ private fun SettingsScreen(
             }
         )
     }
+}
+
+private fun themeModeLabel(mode: Int): String = when (mode) {
+    1 -> "浅色"
+    2 -> "深色"
+    else -> "跟随系统"
 }
 
 private fun shakeLevelLabel(level: Int): String = when (level) {
@@ -2567,10 +2705,10 @@ private fun TutorialStep(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(30.dp).clip(CircleShape).background(Amber),
+                modifier = Modifier.size(30.dp).clip(CircleShape).background(AmberFill),
                 contentAlignment = Alignment.Center
             ) {
-                Text(number, color = Bg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(number, color = OnAmber, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(12.dp))
             Text(
@@ -2588,13 +2726,13 @@ private fun TutorialStep(
             Box(
                 modifier = Modifier.fillMaxWidth().height(52.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Amber)
+                    .background(AmberFill)
                     .clickable { onButton() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     buttonText,
-                    color = Bg,
+                    color = OnAmber,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold
                 )

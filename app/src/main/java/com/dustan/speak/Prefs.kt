@@ -37,6 +37,14 @@ object Prefs {
     fun setShakeStop(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean("shake_stop", value).commit()
 
+    /** Appearance: 0 = follow system (default), 1 = light, 2 = dark.
+     *  Existing installs have no key, so they follow the system. */
+    fun themeMode(context: Context): Int =
+        prefs(context).getInt("theme_mode", 0).coerceIn(0, 2)
+
+    fun setThemeMode(context: Context, value: Int) =
+        prefs(context).edit().putInt("theme_mode", value.coerceIn(0, 2)).commit()
+
     // Selected apps (default: none selected)
     fun selectedApps(context: Context): Set<String> =
         prefs(context).getStringSet("selected_apps", emptySet()) ?: emptySet()
