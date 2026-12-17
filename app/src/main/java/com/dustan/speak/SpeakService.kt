@@ -55,6 +55,9 @@ class SpeakService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        // 有新通知时清理一次：最近通知只保留 24 小时，超时的
+        // 从存储里真正删掉（只清理时间，不读未勾选应用的内容）。
+        Prefs.pruneOldRecords(this)
         val notification = sbn?.notification ?: return
         val packageName = sbn.packageName ?: return
         if (packageName == this.packageName) return

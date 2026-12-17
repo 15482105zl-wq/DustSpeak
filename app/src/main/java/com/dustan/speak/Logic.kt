@@ -35,6 +35,25 @@ object Logic {
     /** Repeat window: identical notifications re-spoken after 30s. */
     const val REPEAT_WINDOW_MS = 30_000L
 
+    /** Recent notifications (and repeat-tracking records) are kept
+     *  for 24 hours only, newest first, capped. */
+    const val HISTORY_RETENTION_MS = 24L * 60 * 60 * 1000
+    const val HISTORY_MAX_ENTRIES = 50
+
+    /**
+     * Drop records older than 24 hours and cap the count. A record
+     * exactly 24 hours old is still kept; one millisecond older is
+     * deleted. [items] is newest first; order is preserved.
+     */
+    fun <T> pruneRecentRecords(
+        items: List<T>,
+        nowMillis: Long,
+        maxEntries: Int,
+        atMillis: (T) -> Long
+    ): List<T> = items
+        .filter { atMillis(it) >= nowMillis - HISTORY_RETENTION_MS }
+        .take(maxEntries)
+
     /** Volume-stop trigger: any change from the latest baseline. */
     fun volumeChanged(baseline: Int, current: Int): Boolean =
         baseline >= 0 && current != baseline

@@ -46,8 +46,9 @@ import kotlin.math.sqrt
  *   arrives, rebuilds the engine and moves on to the next item.
  * - Engine init failure retries a few times; queued items are only
  *   reported failed after that, never dropped silently.
- * - Stopping (circle / volume / shake) ends the current utterance
- *   only. The queue is cleared only for a call or the master switch.
+ * - Stopping (circle tap / volume / shake) ends the current
+ *   utterance only. The queue is cleared for a call, the master
+ *   switch, or a long press on the circle.
  */
 object SpeakEngine {
 
@@ -174,8 +175,10 @@ object SpeakEngine {
     }
 
     /**
-     * Stop everything and drop the queue. Reserved for a phone call
-     * and for turning the master switch off.
+     * Stop everything and drop the queue; queued items are reported
+     * stopped, so their history reads "没念完：被停下". Used for a
+     * phone call, turning the master switch off, and long-pressing
+     * the home circle while speaking.
      */
     @Synchronized
     fun stopAll() {

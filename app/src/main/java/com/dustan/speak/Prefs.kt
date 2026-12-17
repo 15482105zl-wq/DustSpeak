@@ -213,8 +213,12 @@ object Prefs {
 
     fun recordSpoken(context: Context, hash: Int, atMillis: Long) {
         synchronized(lock) {
-            val records = (listOf(hash to atMillis) + spokenRecords(context))
-                .take(SPOKEN_MAX)
+            // Same 24-hour retention as the history: repeat-tracking
+            // records older than that are deleted from storage too.
+            val records = Logic.pruneRecentRecords(
+                listOf(hash to atMillis) + spokenRecords(context),
+                atMillis, SPOKEN_MAX
+            ) { it.second }
             prefs(context).edit()
                 .putString(
                     "spoken_records",
@@ -237,31 +241,78 @@ object Prefs {
     private const val HISTORY_KEY = "history"
     private const val FIELD = "\u0001"
     private const val RECORD = "\u0002"
-    private const val HISTORY_MAX = 50
 
     private fun clean(value: String): String =
         value.replace(FIELD, " ").replace(RECORD, " ").replace("\n", " ").trim()
 
+    private fun encodeHistory(entries: List<HistoryEntry>): String =
+        entries.joinToString(RECORD) { entry ->
+            listOf(
+                entry.atMillis.toString(),
+                clean(entry.appLabel),
+                clean(entry.title).take(80),
+                clean(entry.body).take(120),
+                clean(entry.result),
+                entry.id
+            ).joinToString(FIELD)
+        }
+
+    /**
+     * Really delete records older than 24 hours from storage: the
+     * recent-notifications history and the repeat-tracking records.
+     * Called when the app opens, when the history page opens and
+     * when a new notification arrives. Writes only when something
+     * actually expired.
+     */
+    fun pruneOldRecords(
+        context: Context,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        synchronized(lock) {
+            val entries = history(context)
+            val keptEntries = Logic.pruneRecentRecords(
+                entries, nowMillis, Logic.HISTORY_MAX_ENTRIES
+            ) { it.atMillis }
+            val spoken = spokenRecords(context)
+            val keptSpoken = Logic.pruneRecentRecords(
+                spoken, nowMillis, SPOKEN_MAX
+            ) { it.second }
+            if (keptEntries.size == entries.size &&
+                keptSpoken.size == spoken.size
+            ) {
+                return
+            }
+            prefs(context).edit()
+                .putString(HISTORY_KEY, encodeHistory(keptEntries))
+                .putString(
+                    "spoken_records",
+                    keptSpoken.joinToString(",") { "${it.first}:${it.second}" }
+                )
+                .commit()
+        }
+    }
+
+    /** Clear every history record from storage (the 清空 button). */
+    fun clearHistory(context: Context) {
+        synchronized(lock) {
+            prefs(context).edit().remove(HISTORY_KEY).commit()
+        }
+    }
+
     /** Adds an entry and returns its id, so the real outcome can be
-     *  written back once speaking finishes, stops or fails. */
+     *  written back once speaking finishes, stops or fails. Entries
+     *  older than 24 hours are deleted at the same time. */
     fun addHistory(context: Context, entry: HistoryEntry): String {
         val id = entry.id.ifEmpty {
             "${entry.atMillis}-${System.nanoTime()}"
         }
-        val line = listOf(
-            entry.atMillis.toString(),
-            clean(entry.appLabel),
-            clean(entry.title).take(80),
-            clean(entry.body).take(120),
-            clean(entry.result),
-            id
-        ).joinToString(FIELD)
         synchronized(lock) {
-            val existing = prefs(context).getString(HISTORY_KEY, "") ?: ""
-            val lines = (listOf(line) + existing.split(RECORD).filter { it.isNotEmpty() })
-                .take(HISTORY_MAX)
+            val entries = Logic.pruneRecentRecords(
+                listOf(entry.copy(id = id)) + history(context),
+                entry.atMillis, Logic.HISTORY_MAX_ENTRIES
+            ) { it.atMillis }
             prefs(context).edit()
-                .putString(HISTORY_KEY, lines.joinToString(RECORD))
+                .putString(HISTORY_KEY, encodeHistory(entries))
                 .commit()
         }
         return id
@@ -273,17 +324,8 @@ object Prefs {
             val entries = history(context).map {
                 if (it.id == id) it.copy(result = result) else it
             }
-            val raw = entries.joinToString(RECORD) { entry ->
-                listOf(
-                    entry.atMillis.toString(),
-                    clean(entry.appLabel),
-                    clean(entry.title).take(80),
-                    clean(entry.body).take(120),
-                    clean(entry.result),
-                    entry.id
-                ).joinToString(FIELD)
-            }
-            prefs(context).edit().putString(HISTORY_KEY, raw).commit()
+            prefs(context).edit()
+                .putString(HISTORY_KEY, encodeHistory(entries)).commit()
         }
     }
 

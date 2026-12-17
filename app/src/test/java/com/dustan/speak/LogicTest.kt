@@ -415,6 +415,50 @@ class LogicTest {
     }
 
     @Test
+    fun historyPruneKeepsExactly24Hours() {
+        val now = 1_700_000_000_000L
+        val day = Logic.HISTORY_RETENTION_MS
+        assertEquals(24L * 60 * 60 * 1000, day)
+        // Newest first: fresh, exactly 24h old, 1ms older, ancient.
+        val stamps = listOf(now, now - day, now - day - 1, now - 7 * day)
+        val kept = Logic.pruneRecentRecords(
+            stamps, now, Logic.HISTORY_MAX_ENTRIES
+        ) { it }
+        assertEquals(listOf(now, now - day), kept)
+    }
+
+    @Test
+    fun historyPruneCapsAt50() {
+        val now = 1_700_000_000_000L
+        // 60 fresh records, newest first: only the newest 50 stay.
+        val stamps = (0 until 60).map { now - it * 60_000L }
+        val kept = Logic.pruneRecentRecords(
+            stamps, now, Logic.HISTORY_MAX_ENTRIES
+        ) { it }
+        assertEquals(50, kept.size)
+        assertEquals(now, kept.first())
+        assertEquals(now - 49 * 60_000L, kept.last())
+        // Cap and age together: old ones go even under the cap.
+        val mixed = (0 until 10).map { now - it * 60_000L } +
+            listOf(now - Logic.HISTORY_RETENTION_MS - 1)
+        assertEquals(
+            10,
+            Logic.pruneRecentRecords(
+                mixed, now, Logic.HISTORY_MAX_ENTRIES
+            ) { it }.size
+        )
+    }
+
+    @Test
+    fun spokenRecordsPruneSameRetention() {
+        val now = 1_700_000_000_000L
+        val day = Logic.HISTORY_RETENTION_MS
+        val records = listOf(1 to now, 2 to now - day, 3 to now - day - 1)
+        val kept = Logic.pruneRecentRecords(records, now, 20) { it.second }
+        assertEquals(listOf(1, 2), kept.map { it.first })
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

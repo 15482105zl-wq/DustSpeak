@@ -24,7 +24,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -82,7 +84,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -229,6 +233,8 @@ private fun applyHideFromRecents(activity: Activity, hide: Boolean) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 打开应用时清理一次：最近通知只保留 24 小时。
+        Prefs.pruneOldRecords(this)
         // 重启应用/手机后首次打开，按保存的选择重新隐藏。
         applyHideFromRecents(this, Prefs.hideFromRecents(this))
         setContent {
@@ -296,6 +302,7 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
     var selectedCount by remember { mutableStateOf(Prefs.selectedApps(context).size) }
     var permissionGranted by remember { mutableStateOf(hasNotificationAccess(context)) }
     val speaking by SpeakEngine.speakingState.collectAsState()
+    val haptic = LocalHapticFeedback.current
 
     // Step-by-step celebration: each completed step gets its tick
     // confirmation as soon as the user is back on our page, instead
@@ -596,6 +603,16 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
                     if (!masterEnabled) SpeakEngine.stopAll()
                 }
             },
+            onCircleLongPress = {
+                // Long press while speaking: stop the current
+                // utterance and clear everything queued behind it,
+                // with a light buzz so the user knows it took.
+                // Not speaking: no action at all.
+                if (speaking) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    SpeakEngine.stopAll()
+                }
+            },
             selectedCount = selectedCount,
             onOpenApps = { screen = Screen.APPS },
             volumeStop = volumeStop,
@@ -770,11 +787,13 @@ private fun openOfficialWebsite(context: Context) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeScreen(
     masterEnabled: Boolean,
     speaking: Boolean,
     onCircleClick: () -> Unit,
+    onCircleLongPress: () -> Unit,
     selectedCount: Int,
     onOpenApps: () -> Unit,
     volumeStop: Boolean,
@@ -831,10 +850,16 @@ private fun HomeScreen(
                         color = if (permissionGranted && masterEnabled) GlassBorder else Line,
                         shape = CircleShape
                     )
-                    .clickable {
-                        if (permissionGranted || speaking) onCircleClick()
-                        else guideDismissed = false
-                    },
+                    .combinedClickable(
+                        onClick = {
+                            if (permissionGranted || speaking) onCircleClick()
+                            else guideDismissed = false
+                        },
+                        // Long press only does something while
+                        // speaking (stop all); otherwise it is a
+                        // no-op and never toggles the master switch.
+                        onLongClick = { if (speaking) onCircleLongPress() }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -861,7 +886,7 @@ private fun HomeScreen(
             Spacer(Modifier.height((14 * s).dp))
             Text(
                 when {
-                    speaking -> "正在念，点圆圈停下"
+                    speaking -> "点一下停这条 · 长按全部停"
                     !permissionGranted -> "通知读取权限还没开，开了才能念"
                     masterEnabled -> "来通知就念给你听 · 点圆圈暂停"
                     else -> "来通知就念给你听 · 点圆圈继续"
@@ -2649,7 +2674,12 @@ private fun TimeStepper(minuteOfDay: Int, onChange: (Int) -> Unit) {
 @Composable
 private fun HistoryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var entries by remember { mutableStateOf(Prefs.history(context)) }
+    // 打开记录页时清理一次：超过 24 小时的记录从存储里删掉。
+    var entries by remember {
+        Prefs.pruneOldRecords(context)
+        mutableStateOf(Prefs.history(context))
+    }
+    var confirmClear by remember { mutableStateOf(false) }
     // Stay current while the page is open: new notifications and
     // real outcomes (finished / stopped / failed) appear in place.
     LaunchedEffect(Unit) {
@@ -2662,6 +2692,27 @@ private fun HistoryScreen(onBack: () -> Unit) {
     val format = remember { SimpleDateFormat("MM月dd日 HH:mm", Locale.CHINA) }
     Column(modifier = Modifier.fillMaxSize()) {
         TopBar(title = "最近的通知", onBack = onBack)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "只保留 24 小时，仅存在本机",
+                color = Muted,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = { confirmClear = true },
+                enabled = entries.isNotEmpty()
+            ) {
+                Text(
+                    "清空",
+                    color = if (entries.isNotEmpty()) Silver else Faint,
+                    fontSize = 14.sp
+                )
+            }
+        }
         if (entries.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("还没有记录", color = Muted, fontSize = 14.sp)
@@ -2701,6 +2752,35 @@ private fun HistoryScreen(onBack: () -> Unit) {
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = Panel,
+            title = { Text("清空记录？", color = Ink, fontFamily = FontFamily.Serif) },
+            text = {
+                Text(
+                    "最近的通知记录会全部删掉，删了就找不回来了。",
+                    color = Muted,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Prefs.clearHistory(context)
+                    entries = emptyList()
+                    confirmClear = false
+                }) {
+                    Text("清空", color = Silver)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text("取消", color = Muted)
+                }
+            }
+        )
     }
 }
 
@@ -2790,7 +2870,8 @@ private fun TutorialScreen(
                     "二、拿起手机晃一下。\n" +
                     "三、按一下音量键（音量加、音量减都行）。" +
                     "音量已到最大或最小时，按键停不了，可以晃一下。\n" +
-                    "停的只是正在念的这一条，后面再来消息还会接着念。",
+                    "点一下、晃一下、按音量键，停的只是正在念的这一条，后面排队的还会接着念。" +
+                    "排队的也不想听了，就长按首页大圆圈，正在念的和排队的全部停下。",
                 buttonText = null,
                 onButton = null
             )
