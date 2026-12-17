@@ -375,4 +375,42 @@ class LogicTest {
             )
         )
     }
+
+    @Test
+    fun homeFitsOneScreenAtTestSizes() {
+        // Small phone, common phone, tablet: fixed height (incl.
+        // minimum gaps) must leave room, so nothing scrolls and the
+        // test button is never covered by the status line.
+        for ((w, h) in listOf(360f to 640f, 393f to 873f, 800f to 1280f)) {
+            val m = Logic.homeMetrics(w, h, 1f)
+            assertFalse(m.landscape)
+            assertTrue(
+                "fixed ${Logic.homePortraitFixedHeight(m)} > $h",
+                Logic.homePortraitFixedHeight(m) <= h
+            )
+            assertTrue(m.circleDp >= 64f)
+        }
+        // Tablet content is centred and width-capped, not stretched.
+        assertEquals(520f, Logic.homeMetrics(800f, 1280f, 1f).contentMaxWidthDp, 0.01f)
+        // Small screen scales down instead of clipping.
+        assertTrue(Logic.homeMetrics(360f, 640f, 1f).scale < 1f)
+        assertTrue(
+            Logic.homeMetrics(360f, 640f, 1f).circleDp <
+                Logic.homeMetrics(393f, 873f, 1f).circleDp
+        )
+    }
+
+    @Test
+    fun homeLandscapeAndHugeFonts() {
+        val land = Logic.homeMetrics(873f, 393f, 1f)
+        assertTrue(land.landscape)
+        assertEquals(760f, land.contentMaxWidthDp, 0.01f)
+        // Right column (4 rows + button + gaps) fits the height
+        // left after top bar and status line.
+        assertTrue(land.rowDp * 4 + land.buttonDp + 60f <= 393f)
+        // Huge system font is capped at 1.15x effective.
+        val huge = Logic.homeMetrics(393f, 873f, 1.3f)
+        assertEquals(1.15f, huge.fontFactor * 1.3f, 0.02f)
+        assertTrue(Logic.homePortraitFixedHeight(huge) <= 873f)
+    }
 }

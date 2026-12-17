@@ -315,4 +315,70 @@ object Logic {
         !input.hasContent -> "没有可念的内容"
         else -> null
     }
+
+    /**
+     * Home-screen layout metrics in dp/sp factors. The home screen
+     * never scrolls: everything scales with the actual available
+     * width/height, the circle and gaps shrink first when space is
+     * tight, and the system font scale is capped so huge system
+     * fonts cannot overflow the one screen.
+     */
+    data class HomeMetrics(
+        val landscape: Boolean,
+        val contentMaxWidthDp: Float,
+        val scale: Float,
+        /** Multiply base sp sizes by this (already font-cap adjusted). */
+        val fontFactor: Float,
+        val circleDp: Float,
+        val rowDp: Float,
+        val buttonDp: Float,
+        val horizontalPadDp: Float
+    )
+
+    fun homeMetrics(widthDp: Float, heightDp: Float, systemFontScale: Float): HomeMetrics {
+        val landscape = widthDp > heightDp
+        val cappedFont = systemFontScale.coerceIn(0.85f, 1.15f)
+        val fontAdjust = cappedFont / systemFontScale.coerceAtLeast(0.5f)
+        return if (landscape) {
+            // Circle left, rows right; height drives the scale.
+            val scale = minOf(heightDp / 520f, widthDp / 900f).coerceIn(0.5f, 1f)
+            HomeMetrics(
+                landscape = true,
+                contentMaxWidthDp = 760f,
+                scale = scale,
+                fontFactor = Math.pow(scale.toDouble(), 0.7).toFloat() * fontAdjust,
+                circleDp = minOf(196f * scale, heightDp * 0.52f),
+                rowDp = 64f * scale,
+                buttonDp = maxOf(40f, 48f * scale),
+                horizontalPadDp = 24f * scale
+            )
+        } else {
+            val contentW = minOf(widthDp, 520f)
+            val scale = minOf(contentW / 393f, heightDp / 873f).coerceIn(0.45f, 1.25f)
+            val row = 72f * scale
+            val button = maxOf(40f, 52f * scale)
+            // Fixed height: top bar, caption, rows, button, status,
+            // minimum gaps. Whatever is left goes to the circle first
+            // (capped), then to elastic gaps in the UI.
+            val fixed = 60f * scale + 36f * scale + row * 4 + button +
+                44f * scale + 56f * scale
+            val circle = minOf(204f * scale, contentW * 0.52f, heightDp - fixed)
+                .coerceAtLeast(64f)
+            HomeMetrics(
+                landscape = false,
+                contentMaxWidthDp = 520f,
+                scale = scale,
+                fontFactor = Math.pow(scale.toDouble(), 0.7).toFloat() * fontAdjust,
+                circleDp = circle,
+                rowDp = row,
+                buttonDp = button,
+                horizontalPadDp = 28f * scale
+            )
+        }
+    }
+
+    /** Portrait fixed height (everything except elastic gaps). */
+    fun homePortraitFixedHeight(m: HomeMetrics): Float =
+        60f * m.scale + m.circleDp + 36f * m.scale + m.rowDp * 4 +
+            m.buttonDp + 44f * m.scale + 56f * m.scale
 }

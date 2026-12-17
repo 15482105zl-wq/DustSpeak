@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
@@ -591,9 +594,17 @@ private fun openAppDetailsSettings(context: Context) {
 }
 
 @Composable
-private fun TopBar(title: String, onBack: (() -> Unit)?, titleSize: Int = 26, trailing: @Composable () -> Unit = {}) {
+private fun TopBar(
+    title: String,
+    onBack: (() -> Unit)?,
+    titleSize: Int = 26,
+    horizontalPad: Int = 28,
+    verticalPad: Int = 16,
+    trailing: @Composable () -> Unit = {}
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 16.dp),
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = horizontalPad.dp, vertical = verticalPad.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
@@ -657,184 +668,220 @@ private fun HomeScreen(
             delay(1000)
         }
     }
-    // Adaptive one-screen home: title anchored top, status/guide anchored
-    // bottom, circle + rows + test button spread over the height in
-    // between. Elastic spacers absorb the difference between phones:
-    // tall screens stretch the gaps, short screens squeeze gaps first
-    // and only then shrink the circle a little. Text sizes stay fixed.
-    // The middle column always may scroll: on a normal phone the
-    // calculated gaps fill exactly one screen and nothing moves,
-    // while a small screen, landscape or large fonts scroll instead
-    // of clipping, so "试听一条" is always reachable.
+    // One-screen home, never scrolls: circle, fonts, rows, gaps and
+    // button all scale with the actual available width/height
+    // (Logic.homeMetrics); tight space shrinks circle and gaps first,
+    // system font scale is capped, tablet/landscape content is
+    // centred with a maximum width. The status line sits below the
+    // scaled column, so it can never cover the test button.
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screenH = maxHeight
-        val rowHeight = when {
-            screenH >= 860.dp -> 78
-            screenH >= 800.dp -> 74
-            screenH >= 740.dp -> 70
-            screenH >= 680.dp -> 66
-            screenH >= 620.dp -> 62
-            else -> 56
-        }
-        // Circle about half the screen width, capped both ways, and
-        // capped again by the height left after rows/button/status.
-        // The bottom is always just the one-line status (the permission
-        // guide is a centred dialog now), so both permission states
-        // fit on one screen with the test button fully visible.
-        val bottomReserve = 48.dp
-        val fixedHeight = 62.dp + bottomReserve + 22.dp +
-            (rowHeight * 4 + 4).dp + 52.dp + 36.dp
-        val circleByWidth = (maxWidth * 0.52f).coerceIn(110.dp, 212.dp)
-        val circleSize = minOf(circleByWidth, screenH - fixedHeight)
-            .coerceAtLeast(96.dp)
-        val innerCircle = circleSize * 0.84f
-        // Elastic gaps as fixed heights (weights cannot live inside
-        // a scrolling column): tall screens stretch them to fill one
-        // screen, short screens keep a minimum and scroll the rest.
-        val totalGap = (screenH - fixedHeight - circleSize)
-            .coerceAtLeast(84.dp)
-        val gapTop = totalGap * 1.15f / 3f
-        val gapMiddle = totalGap * 0.85f / 3f
-        val gapBeforeTest = totalGap * 0.55f / 3f
-        val gapBottom = totalGap * 0.45f / 3f
+        val m = Logic.homeMetrics(
+            maxWidth.value, maxHeight.value, LocalDensity.current.fontScale
+        )
+        val s = m.scale
+        val ff = m.fontFactor
+        val rowHeight = m.rowDp.toInt()
+        val titleSize = (17 * ff).toInt().coerceAtLeast(11)
+        val descSize = (13 * ff).toInt().coerceAtLeast(9)
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            TopBar(title = "DustSpeak", onBack = null, titleSize = 22) {
-                Text(
-                    "官方网站",
-                    color = Silver,
-                    fontSize = 15.sp,
-                    modifier = Modifier.clickable { openOfficialWebsite(context) }
-                        .padding(start = 16.dp, top = 12.dp, bottom = 12.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        val circle: @Composable () -> Unit = {
+            // Without notification access nothing can be read, so the
+            // home screen must not look switched-on and normal: grey
+            // "未开启" circle, switches greyed out. Tapping the circle
+            // reopens the guide instead of toggling behind the user.
+            Box(
+                modifier = Modifier.size(m.circleDp.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.dp,
+                        color = if (permissionGranted && masterEnabled) Silver else Line,
+                        shape = CircleShape
+                    )
+                    .clickable {
+                        if (permissionGranted || speaking) onCircleClick()
+                        else guideDismissed = false
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Spacer(Modifier.height(gapTop))
-                // Without notification access nothing can be read, so
-                // the home screen must not look switched-on and normal:
-                // grey "未开启" circle, switches greyed out below.
-                // Tapping the circle reopens the guide instead of
-                // toggling the master switch behind the user's back.
                 Box(
-                    modifier = Modifier.size(circleSize)
-                        .clip(CircleShape)
-                        .border(
-                            width = 1.dp,
-                            color = if (permissionGranted && masterEnabled) Silver else Line,
-                            shape = CircleShape
-                        )
-                        .clickable {
-                            if (permissionGranted || speaking) onCircleClick()
-                            else guideDismissed = false
-                        },
+                    modifier = Modifier.size((m.circleDp * 0.84f).dp)
+                        .clip(CircleShape).background(InnerCircle),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.size(innerCircle).clip(CircleShape)
-                            .background(InnerCircle),
-                        contentAlignment = Alignment.Center
+                    Text(
+                        when {
+                            speaking -> "停下"
+                            !permissionGranted -> "未开启"
+                            masterEnabled -> "朗读中"
+                            else -> "已暂停"
+                        },
+                        color = if (speaking || (permissionGranted && masterEnabled)) Ink else Muted,
+                        fontSize = (30 * ff).sp,
+                        fontFamily = FontFamily.Serif,
+                        letterSpacing = (4 * ff).sp,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.height((14 * s).dp))
+            Text(
+                when {
+                    speaking -> "正在念，点圆圈停下"
+                    !permissionGranted -> "通知读取权限还没开，开了才能念"
+                    masterEnabled -> "来通知就念给你听 · 点圆圈暂停"
+                    else -> "来通知就念给你听 · 点圆圈继续"
+                },
+                color = Muted,
+                fontSize = (14 * ff).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        val rows: @Composable () -> Unit = {
+            NavRow(
+                title = "念哪些应用",
+                subtitle = if (selectedCount == 0) "还没勾应用，点这里选微信这些" else "只念你勾选的，其他一律安静",
+                value = "$selectedCount 个",
+                onClick = onOpenApps,
+                rowHeight = rowHeight,
+                titleSize = titleSize,
+                descSize = descSize,
+                valueSize = (14 * ff).toInt().coerceAtLeast(10),
+                dimmed = !permissionGranted
+            )
+            SwitchRow(
+                title = "按音量键就停",
+                subtitle = "正在念的这条，按一下音量键打住",
+                checked = volumeStop,
+                onCheckedChange = onVolumeStop,
+                rowHeight = rowHeight,
+                titleSize = titleSize,
+                descSize = descSize,
+                enabled = permissionGranted,
+                switchScale = s.coerceIn(0.7f, 1.1f)
+            )
+            SwitchRow(
+                title = "摇一摇就停",
+                subtitle = "拿起手机晃一下，马上闭嘴",
+                checked = shakeStop,
+                onCheckedChange = onShakeStop,
+                rowHeight = rowHeight,
+                titleSize = titleSize,
+                descSize = descSize,
+                enabled = permissionGranted,
+                switchScale = s.coerceIn(0.7f, 1.1f)
+            )
+            NavRow(
+                title = "设置",
+                subtitle = "念什么、什么时候念、声音都在这里",
+                value = "",
+                onClick = onOpenSettings,
+                rowHeight = rowHeight,
+                titleSize = titleSize,
+                descSize = descSize,
+                dimmed = !permissionGranted
+            )
+        }
+
+        val testButton: @Composable () -> Unit = {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(m.buttonDp.dp)
+                    .clip(RoundedCornerShape((8 * s).dp))
+                    .border(1.dp, BorderStrong, RoundedCornerShape((8 * s).dp))
+                    .clickable { onTest() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("试听一条", color = Ink, fontSize = (16 * ff).sp, maxLines = 1)
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier.widthIn(max = m.contentMaxWidthDp.dp)
+                    .fillMaxWidth().fillMaxHeight()
+            ) {
+                TopBar(
+                    title = "DustSpeak",
+                    onBack = null,
+                    titleSize = (22 * ff).toInt().coerceAtLeast(15),
+                    horizontalPad = m.horizontalPadDp.toInt(),
+                    verticalPad = (14 * s).toInt().coerceAtLeast(8)
+                ) {
+                    Text(
+                        "官方网站",
+                        color = Silver,
+                        fontSize = (15 * ff).sp,
+                        maxLines = 1,
+                        modifier = Modifier.clickable { openOfficialWebsite(context) }
+                            .padding(start = 16.dp, top = 10.dp, bottom = 10.dp)
+                    )
+                }
+
+                if (m.landscape) {
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                            .padding(horizontal = m.horizontalPadDp.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            when {
-                                speaking -> "停下"
-                                !permissionGranted -> "未开启"
-                                masterEnabled -> "朗读中"
-                                else -> "已暂停"
-                            },
-                            color = if (speaking || (permissionGranted && masterEnabled)) Ink else Muted,
-                            fontSize = 30.sp,
-                            fontFamily = FontFamily.Serif,
-                            letterSpacing = 4.sp
-                        )
+                        Column(
+                            modifier = Modifier.weight(0.9f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) { circle() }
+                        Spacer(Modifier.width((20 * s).dp))
+                        Column(modifier = Modifier.weight(1.1f)) {
+                            rows()
+                            Spacer(Modifier.height((12 * s).dp))
+                            testButton()
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                            .padding(horizontal = m.horizontalPadDp.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(Modifier.weight(1.15f))
+                        circle()
+                        Spacer(Modifier.weight(0.85f))
+                        Column(modifier = Modifier.fillMaxWidth()) { rows() }
+                        Spacer(Modifier.weight(0.55f))
+                        testButton()
+                        Spacer(Modifier.weight(0.45f))
                     }
                 }
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    when {
-                        speaking -> "正在念，点圆圈停下"
-                        !permissionGranted -> "通知读取权限还没开，开了才能念"
-                        masterEnabled -> "来通知就念给你听 · 点圆圈暂停"
-                        else -> "来通知就念给你听 · 点圆圈继续"
-                    },
-                    color = Muted,
-                    fontSize = 14.sp
-                )
-                Spacer(Modifier.height(gapMiddle))
 
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    NavRow(
-                        title = "念哪些应用",
-                        subtitle = if (selectedCount == 0) "还没勾应用，点这里选微信这些" else "只念你勾选的，其他一律安静",
-                        value = "$selectedCount 个",
-                        onClick = onOpenApps,
-                        rowHeight = rowHeight,
-                        dimmed = !permissionGranted
+                if (permissionGranted) {
+                    Text(
+                        muteReason ?: "通知读取权限：已开启",
+                        color = Faint,
+                        fontSize = (12 * ff).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(
+                                horizontal = m.horizontalPadDp.dp,
+                                vertical = (12 * s).dp
+                            )
                     )
-                    SwitchRow(
-                        title = "按音量键就停",
-                        subtitle = "正在念的这条，按一下音量键打住",
-                        checked = volumeStop,
-                        onCheckedChange = onVolumeStop,
-                        rowHeight = rowHeight,
-                        enabled = permissionGranted
-                    )
-                    SwitchRow(
-                        title = "摇一摇就停",
-                        subtitle = "拿起手机晃一下，马上闭嘴",
-                        checked = shakeStop,
-                        onCheckedChange = onShakeStop,
-                        rowHeight = rowHeight,
-                        enabled = permissionGranted
-                    )
-                    NavRow(
-                        title = "设置",
-                        subtitle = "念什么、什么时候念、声音都在这里",
-                        value = "",
-                        onClick = onOpenSettings,
-                        rowHeight = rowHeight,
-                        dimmed = !permissionGranted
+                } else {
+                    Text(
+                        "通知读取权限：未开启",
+                        color = Amber,
+                        fontSize = (12 * ff).sp,
+                        maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { guideDismissed = false }
+                            .padding(
+                                horizontal = m.horizontalPadDp.dp,
+                                vertical = (12 * s).dp
+                            )
                     )
                 }
-
-                Spacer(Modifier.height(gapBeforeTest))
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(1.dp, BorderStrong, RoundedCornerShape(8.dp))
-                        .clickable { onTest() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("试听一条", color = Ink, fontSize = 16.sp)
-                }
-                Spacer(Modifier.height(gapBottom))
             }
-
-        if (permissionGranted) {
-            Text(
-                muteReason ?: "通知读取权限：已开启",
-                color = Faint,
-                fontSize = 12.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 28.dp, vertical = 14.dp)
-            )
-        } else {
-            Text(
-                "通知读取权限：未开启",
-                color = Amber,
-                fontSize = 12.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-                    .clickable { guideDismissed = false }
-                    .padding(horizontal = 28.dp, vertical = 14.dp)
-            )
-        }
         }
 
         // Centred permission guide over the home screen. Without this
@@ -903,12 +950,12 @@ private fun PermissionGuideDialog(
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
                 .heightIn(max = maxCardHeight)
                 .clip(RoundedCornerShape(18.dp))
                 .background(InnerCircle)
                 .border(1.5.dp, Amber, RoundedCornerShape(18.dp))
-                .padding(horizontal = 24.dp, vertical = 18.dp),
+                .padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Scrollable middle so small screens / large fonts never
@@ -918,29 +965,37 @@ private fun PermissionGuideDialog(
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(2.dp))
                 Image(
                     painter = painterResource(R.drawable.ic_ear_amber),
                     contentDescription = null,
-                    modifier = Modifier.size(84.dp)
+                    modifier = Modifier.size(52.dp)
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "先开启通知读取权限",
                     color = Ink,
-                    fontSize = 23.sp,
+                    fontSize = 21.sp,
                     fontFamily = FontFamily.Serif,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "不开这个权限，DustSpeak 看不到通知，也就没法念给你听。按顺序两步：",
+                    "不开这个权限，DustSpeak 看不到通知，也就没法念给你听。",
                     color = Muted,
                     fontSize = 15.sp,
-                    lineHeight = 21.sp,
+                    lineHeight = 20.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "按下面两步来：",
+                    color = Muted,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Spacer(Modifier.height(14.dp))
                 // Order matters: on current Android, a sideloaded app
                 // cannot be granted notification access until the
                 // restricted-settings block is lifted first, so send
@@ -951,13 +1006,13 @@ private fun PermissionGuideDialog(
                     "先解除设置限制",
                     "点下面第一个按钮，直达 DustSpeak 的应用信息页，点右上角「更多」，选「解除设置限制」。"
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
                 GuideStep(
                     "2",
                     "再开启通知权限",
                     "点下面第二个按钮，在列表里找到 DustSpeak，打开允许就可以了。"
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "右上角暂时没有这个选项，就先做第二步；系统提示受限后，再回来做第一步。",
                     color = Muted,
@@ -965,10 +1020,10 @@ private fun PermissionGuideDialog(
                     lineHeight = 19.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(12.dp))
             }
             Box(
-                modifier = Modifier.fillMaxWidth().height(56.dp)
+                modifier = Modifier.fillMaxWidth().height(52.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Amber)
                     .clickable { onOpenAppDetails() },
@@ -981,9 +1036,9 @@ private fun PermissionGuideDialog(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Box(
-                modifier = Modifier.fillMaxWidth().height(56.dp)
+                modifier = Modifier.fillMaxWidth().height(52.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .border(1.5.dp, Amber, RoundedCornerShape(10.dp))
                     .clickable { onOpenNotificationSettings() },
@@ -1001,7 +1056,7 @@ private fun PermissionGuideDialog(
                 color = Muted,
                 fontSize = 13.sp,
                 modifier = Modifier.clickable { onDismiss() }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
             )
         }
     }
@@ -1659,7 +1714,8 @@ private fun SwitchRow(
     rowHeight: Int = 72,
     titleSize: Int = 17,
     descSize: Int = 13,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    switchScale: Float = 1f
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().height(rowHeight.dp),
@@ -1684,7 +1740,12 @@ private fun SwitchRow(
                 )
             }
         }
-        QuietSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        QuietSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            scale = switchScale
+        )
     }
     HorizontalDivider(color = Line, thickness = 1.dp)
 }
@@ -1693,12 +1754,13 @@ private fun SwitchRow(
 private fun QuietSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    scale: Float = 1f
 ) {
     // Disabled keeps the knob position (the saved preference is
     // untouched) but greys the whole switch and ignores taps.
     Box(
-        modifier = Modifier.size(width = 52.dp, height = 48.dp)
+        modifier = Modifier.size(width = (52 * scale).dp, height = (48 * scale).dp)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -1708,8 +1770,8 @@ private fun QuietSwitch(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = Modifier.size(width = 52.dp, height = 30.dp)
-                .clip(RoundedCornerShape(15.dp))
+            modifier = Modifier.size(width = (52 * scale).dp, height = (30 * scale).dp)
+                .clip(RoundedCornerShape((15 * scale).dp))
                 .background(
                     when {
                         !enabled -> SwitchOffTrack
@@ -1721,7 +1783,7 @@ private fun QuietSwitch(
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
         ) {
             Box(
-                modifier = Modifier.size(24.dp).clip(CircleShape)
+                modifier = Modifier.size((24 * scale).dp).clip(CircleShape)
                     .background(
                         when {
                             !enabled -> Faint
@@ -2069,7 +2131,7 @@ private fun SettingsScreen(
             )
             NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
                 title = "官方网站",
-                subtitle = "点开就是咱们的网站",
+                subtitle = "用浏览器打开 DustSpeak 官网",
                 value = "",
                 onClick = { openOfficialWebsite(context) }
             )
