@@ -359,8 +359,12 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
                     updateMessage = "已经是最新版"
                     updatePhase = UpdatePhase.MESSAGE
                 }
+                UpdateChecker.CheckResult.NoRelease -> {
+                    updateMessage = "还没有新版"
+                    updatePhase = UpdatePhase.MESSAGE
+                }
                 UpdateChecker.CheckResult.Failed -> {
-                    updateMessage = "没查到，检查一下网络"
+                    updateMessage = "没查到新版，稍后再试"
                     updatePhase = UpdatePhase.MESSAGE_FAILED
                 }
             }
@@ -652,10 +656,6 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
             },
             onOpenInstallPermission = {
                 UpdateChecker.openInstallPermissionSettings(context)
-            },
-            onOpenOfficialWebsite = {
-                updatePhase = null
-                openOfficialWebsite(context)
             },
             onDismiss = { updatePhase = null }
         )
@@ -1362,7 +1362,6 @@ private fun UpdateDialog(
     onCancelDownload: () -> Unit,
     onRetryDownload: () -> Unit,
     onOpenInstallPermission: () -> Unit,
-    onOpenOfficialWebsite: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Box(
@@ -1405,6 +1404,14 @@ private fun UpdateDialog(
                             fontSize = 16.sp
                         )
                         Spacer(Modifier.height(16.dp))
+                        Text(
+                            "更新内容",
+                            color = Ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             info?.notes?.ifBlank { "这次更新没有写说明。" }
                                 ?: "",
@@ -1512,8 +1519,6 @@ private fun UpdateDialog(
                 }
                 UpdatePhase.DOWNLOAD_FAILED -> {
                     UpdatePrimaryButton("重新下载", onRetryDownload)
-                    Spacer(Modifier.height(12.dp))
-                    UpdateSecondaryButton("去官方网站下载", onOpenOfficialWebsite)
                     Text(
                         "取消",
                         color = Muted,
@@ -1537,16 +1542,8 @@ private fun UpdateDialog(
                     Spacer(Modifier.height(6.dp))
                 }
                 UpdatePhase.MESSAGE_FAILED -> {
-                    // GitHub is often unreachable domestically; the
-                    // official website is the fallback download path.
-                    UpdatePrimaryButton("去官方网站下载", onOpenOfficialWebsite)
-                    Text(
-                        "知道了",
-                        color = Muted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable { onDismiss() }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
+                    UpdatePrimaryButton("知道了", onDismiss)
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }

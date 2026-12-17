@@ -17,9 +17,11 @@ import java.net.URL
  * shown as the update notes, and its .apk asset is what gets
  * downloaded and handed to the system installer.
  *
- * Everything fails soft: no release yet (404), no network, or a
- * release without an .apk asset all come back as [CheckResult.Failed]
- * so the automatic daily check can stay silent.
+ * Everything fails soft so the automatic daily check can stay
+ * silent. "No release yet" (404) is told apart from a real
+ * failure (no network, server error, release without an .apk
+ * asset) so a manual check does not blame the network when
+ * there simply is no newer version published.
  */
 object UpdateChecker {
 
@@ -35,27 +37,42 @@ object UpdateChecker {
     sealed class CheckResult {
         object UpToDate : CheckResult()
         data class UpdateAvailable(val info: ReleaseInfo) : CheckResult()
+        /** The repository has no release published yet (404). */
+        object NoRelease : CheckResult()
+        /** Network or server trouble; nothing could be checked. */
         object Failed : CheckResult()
+    }
+
+    private sealed class FetchResult {
+        data class Ok(val info: ReleaseInfo) : FetchResult()
+        object NoRelease : FetchResult()
+        object Failed : FetchResult()
     }
 
     fun currentVersion(context: Context): String = try {
         context.packageManager
-            .getPackageInfo(context.packageName, 0).versionName ?: "1.0.0"
+            .getPackageInfo(context.packageName, 0).versionName ?: "1.0.1"
     } catch (e: Exception) {
-        "1.0.0"
+        "1.0.1"
     }
 
     /** Blocking; call from a background dispatcher. */
-    fun check(context: Context): CheckResult {
-        val info = fetchLatest() ?: return CheckResult.Failed
-        return if (Logic.isNewerVersion(info.version, currentVersion(context))) {
-            CheckResult.UpdateAvailable(info)
-        } else {
-            CheckResult.UpToDate
+    fun check(context: Context): CheckResult =
+        when (val fetched = fetchLatest()) {
+            is FetchResult.Ok ->
+                if (Logic.isNewerVersion(
+                        fetched.info.version, currentVersion(context)
+                    )
+                ) {
+                    CheckResult.UpdateAvailable(fetched.info)
+                } else {
+                    CheckResult.UpToDate
+                }
+            FetchResult.NoRelease -> CheckResult.NoRelease
+            FetchResult.Failed -> CheckResult.Failed
         }
-    }
 
-    private fun fetchLatest(): ReleaseInfo? {
+    private fun fetchLatest(): FetchResult {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(LATEST_RELEASE_URL).openConnection()
@@ -65,17 +82,22 @@ object UpdateChecker {
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "DustSpeak")
             }
+            if (connection.responseCode ==
+                HttpURLConnection.HTTP_NOT_FOUND
+            ) {
+                return FetchResult.NoRelease
+            }
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                return null
+                return FetchResult.Failed
             }
             val json = JSONObject(
                 connection.inputStream.bufferedReader().use { it.readText() }
             )
             val version = json.optString("tag_name").trim()
                 .removePrefix("v").removePrefix("V")
-            if (version.isEmpty()) return null
+            if (version.isEmpty()) return FetchResult.Failed
             val notes = json.optString("body").trim()
-            val assets = json.optJSONArray("assets") ?: return null
+            val assets = json.optJSONArray("assets") ?: return FetchResult.Failed
             var apkUrl = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
@@ -90,10 +112,10 @@ object UpdateChecker {
                 }
                 if (apkUrl.isEmpty()) apkUrl = url
             }
-            if (apkUrl.isEmpty()) return null
-            ReleaseInfo(version = version, notes = notes, apkUrl = apkUrl)
+            if (apkUrl.isEmpty()) return FetchResult.Failed
+            FetchResult.Ok(ReleaseInfo(version = version, notes = notes, apkUrl = apkUrl))
         } catch (e: Exception) {
-            null
+            FetchResult.Failed
         } finally {
             connection?.disconnect()
         }
