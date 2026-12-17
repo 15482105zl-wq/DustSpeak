@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ear with sound waves. The artwork is scaled into the adaptive-icon
+     safe zone (centre 66 of 108) so no launcher mask crops it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="23" android:translateY="23"
+        android:scaleX="0.62" android:scaleY="0.62">
+        <group android:translateX="6">
+            <path android:pathData="M34 40C33 24 45 14 58 16C72 18 80 30 78 44C76 58 65 60 63 72C61 85 50 89 43 83C40 80 38 77 38 74" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+            <path android:pathData="M46 41C46 33 52 28 59 29C66 31 68 38 65 44C62 50 55 50 55 58" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+            <path android:pathData="M25 40C19 47 19 56 25 63" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+            <path android:pathData="M15 31C5 44 5 59 15 72" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+        </group>
+    </group>
+</vector>

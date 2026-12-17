@@ -1,0 +1,182 @@
+package com.dustan.speak
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LogicTest {
+
+    @Test
+    fun shakeThresholdKeepsOriginalMapping() {
+        // Original default sensitivity 70 -> threshold 30.
+        assertEquals(30, Logic.shakeThresholdForSensitivity(70))
+        assertEquals(30, Logic.shakeThresholdForLevel(1))
+        assertEquals(60, Logic.shakeThresholdForLevel(0))
+        assertEquals(15, Logic.shakeThresholdForLevel(2))
+    }
+
+    @Test
+    fun quietTimeWrapsPastMidnight() {
+        val start = 23 * 60
+        val end = 7 * 60
+        assertTrue(Logic.inQuietTime(23 * 60 + 30, start, end))
+        assertTrue(Logic.inQuietTime(2 * 60, start, end))
+        assertFalse(Logic.inQuietTime(12 * 60, start, end))
+        assertFalse(Logic.inQuietTime(7 * 60, start, end))
+    }
+
+    @Test
+    fun composeFullAndSenderOnly() {
+        assertEquals(
+            "微信。张三。晚上一起吃饭吗",
+            Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 0, maxLength = 0)
+        )
+        assertEquals(
+            "微信，张三发来消息",
+            Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 1, maxLength = 0)
+        )
+        assertEquals(
+            "微信。张三。晚…",
+            Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 0, maxLength = 8)
+        )
+    }
+
+    @Test
+    fun ignoreWordsParseAndMatch() {
+        val words = Logic.parseIgnoreWords("广告，优惠，抽奖")
+        assertEquals(listOf("广告", "优惠", "抽奖"), words)
+        assertTrue(Logic.containsIgnoreWord("限时优惠来了", words))
+        assertFalse(Logic.containsIgnoreWord("晚上一起吃饭吗", words))
+    }
+
+    @Test
+    fun ignorePhraseStaysWholeAndAsciiNeedsBoundaries() {
+        // English phrases keep their space; ASCII words do not match
+        // inside a longer word.
+        val words = Logic.parseIgnoreWords("limited offer, ad")
+        assertEquals(listOf("limited offer", "ad"), words)
+        assertTrue(Logic.containsIgnoreWord("a Limited Offer today", words))
+        assertFalse(Logic.containsIgnoreWord("limited time offer", words))
+        assertTrue(Logic.containsIgnoreWord("see this ad now", words))
+        assertFalse(Logic.containsIgnoreWord("download finished", words))
+    }
+
+    @Test
+    fun quietSameStartEndNeverActive() {
+        assertFalse(Logic.inQuietTime(23 * 60, 23 * 60, 23 * 60))
+        assertFalse(Logic.quietWindowValid(23 * 60, 23 * 60))
+        assertTrue(Logic.quietWindowValid(23 * 60, 7 * 60))
+        // Non-wrapping window.
+        assertTrue(Logic.inQuietTime(13 * 60, 12 * 60, 14 * 60))
+        assertFalse(Logic.inQuietTime(14 * 60, 12 * 60, 14 * 60))
+    }
+
+    @Test
+    fun truncationKeepsEmojiWhole() {
+        val text = "你好😀😀😀世界"
+        assertEquals("你好😀…", Logic.truncateSpeech(text, 4))
+        assertEquals(text, Logic.truncateSpeech(text, 0))
+        assertEquals(text, Logic.truncateSpeech(text, 20))
+        assertEquals("…", Logic.truncateSpeech(text, 1))
+    }
+
+    @Test
+    fun dedupeRemembersMoreThanLast() {
+        val now = 1_000_000L
+        val records = listOf(222 to now - 60_000L, 111 to now - 120_000L)
+        // A-B-A inside the window is still a repeat.
+        assertTrue(Logic.isRepeat(111, records, now, 5 * 60_000L))
+        assertTrue(Logic.isRepeat(222, records, now, 5 * 60_000L))
+        assertFalse(Logic.isRepeat(333, records, now, 5 * 60_000L))
+        // Outside the window it may be spoken again.
+        assertFalse(
+            Logic.isRepeat(111, listOf(111 to now - 6 * 60_000L), now, 5 * 60_000L)
+        )
+    }
+
+    @Test
+    fun progressLikeFiltering() {
+        assertTrue(Logic.isProgressLike(isOngoing = true, category = "progress", hasProgress = false))
+        assertTrue(Logic.isProgressLike(isOngoing = false, category = null, hasProgress = true))
+        assertTrue(Logic.isProgressLike(isOngoing = true, category = "transport", hasProgress = false))
+        assertFalse(Logic.isProgressLike(isOngoing = true, category = "msg", hasProgress = false))
+        assertFalse(Logic.isProgressLike(isOngoing = false, category = "msg", hasProgress = false))
+        assertEquals(
+            "进行中的通知，已跳过",
+            Logic.ignoreReason(baseInput().copy(isProgressLike = true))
+        )
+    }
+
+    @Test
+    fun versionCompare() {
+        // Plain newer / older / same.
+        assertTrue(Logic.isNewerVersion("1.0.1", "1.0.0"))
+        assertFalse(Logic.isNewerVersion("1.0.0", "1.0.1"))
+        assertFalse(Logic.isNewerVersion("1.0.0", "1.0.0"))
+        assertEquals(0, Logic.compareVersions("1.0.0", "1.0.0"))
+        // v prefix on either side, as GitHub tags usually carry it.
+        assertTrue(Logic.isNewerVersion("v1.0.1", "1.0.0"))
+        assertTrue(Logic.isNewerVersion("V2.0.0", "v1.9.9"))
+        assertFalse(Logic.isNewerVersion("v1.0.0", "1.0.0"))
+        // Different part counts: missing parts count as 0.
+        assertTrue(Logic.isNewerVersion("1.1", "1.0.9"))
+        assertTrue(Logic.isNewerVersion("1.0.0.1", "1.0.0"))
+        assertFalse(Logic.isNewerVersion("1.0", "1.0.0"))
+        assertFalse(Logic.isNewerVersion("1.0.0", "1.0"))
+        assertTrue(Logic.isNewerVersion("2", "1.9.9"))
+        // Numeric, not lexicographic: 10 beats 9.
+        assertTrue(Logic.isNewerVersion("1.10.0", "1.9.0"))
+        // Non-numeric tails are cut, blanks never count as newer.
+        assertFalse(Logic.isNewerVersion("1.0.0-beta", "1.0.0"))
+        assertFalse(Logic.isNewerVersion("", "1.0.0"))
+    }
+
+    private fun baseInput() = Logic.Input(
+        masterEnabled = true,
+        appSelected = true,
+        isGroupSummary = false,
+        skipGroupSummary = false,
+        quietEnabled = false,
+        inQuietWindow = false,
+        screenOnSpeak = true,
+        screenInteractiveAndUnlocked = false,
+        silentNoSpeak = true,
+        ringerSilentOrVibrate = false,
+        inCall = false,
+        hasIgnoreWord = false,
+        dedupeEnabled = true,
+        isRepeat = false,
+        hasContent = true
+    )
+
+    @Test
+    fun decisionReasons() {
+        assertNull(Logic.ignoreReason(baseInput()))
+        assertEquals(
+            "总开关已暂停",
+            Logic.ignoreReason(baseInput().copy(masterEnabled = false))
+        )
+        assertEquals(
+            "不是勾选的应用",
+            Logic.ignoreReason(baseInput().copy(appSelected = false))
+        )
+        assertEquals(
+            "手机静音或震动",
+            Logic.ignoreReason(baseInput().copy(ringerSilentOrVibrate = true))
+        )
+        assertEquals(
+            "重复的通知",
+            Logic.ignoreReason(baseInput().copy(isRepeat = true))
+        )
+        // Group summaries are spoken unless the user turns the skip on.
+        assertNull(Logic.ignoreReason(baseInput().copy(isGroupSummary = true)))
+        assertEquals(
+            "合并通知，已跳过",
+            Logic.ignoreReason(
+                baseInput().copy(isGroupSummary = true, skipGroupSummary = true)
+            )
+        )
+    }
+}

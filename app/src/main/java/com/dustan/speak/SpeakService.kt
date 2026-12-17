@@ -1,0 +1,223 @@
+package com.dustan.speak
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import java.util.Calendar
+
+/**
+ * Listens for notifications and speaks the ones from apps the user selected.
+ * The system binds this service after the user grants notification access,
+ * and rebinds it after a reboot, so no foreground service is needed.
+ */
+class SpeakService : NotificationListenerService() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var rebindAttempts = 0
+
+    override fun onListenerConnected() {
+        rebindAttempts = 0
+    }
+
+    override fun onListenerDisconnected() {
+        // The system or a vendor ROM dropped the binding. Ask for a
+        // rebind instead of sitting silently "enabled" but deaf;
+        // back off so a permanently revoked grant cannot loop.
+        if (rebindAttempts >= MAX_REBIND_ATTEMPTS) return
+        rebindAttempts += 1
+        val delay = REBIND_BASE_DELAY_MS * rebindAttempts
+        handler.postDelayed({
+            try {
+                requestRebind(ComponentName(this, SpeakService::class.java))
+            } catch (e: Exception) {
+                // Access revoked in the meantime; the guide dialog in
+                // the app is the way back.
+            }
+        }, delay)
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val notification = sbn?.notification ?: return
+        val packageName = sbn.packageName ?: return
+        if (packageName == this.packageName) return
+
+        // Only ticked apps are read or recorded. Unticked apps'
+        // notification content is never stored in the history.
+        if (packageName !in Prefs.selectedApps(this)) return
+
+        val appLabel = appLabel(packageName)
+        val (title, body) = extractText(notification)
+        val now = System.currentTimeMillis()
+
+        val calendar = Calendar.getInstance()
+        val minuteOfDay = calendar.get(Calendar.HOUR_OF_DAY) * 60 +
+            calendar.get(Calendar.MINUTE)
+
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val screenInteractiveAndUnlocked =
+            power.isInteractive && !keyguard.isKeyguardLocked
+
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val ringerSilentOrVibrate =
+            audio.ringerMode == AudioManager.RINGER_MODE_SILENT ||
+                audio.ringerMode == AudioManager.RINGER_MODE_VIBRATE
+
+        val ignoreWords = Logic.parseIgnoreWords(Prefs.ignoreWords(this))
+        val hash = listOf(packageName, title, body).joinToString("|").hashCode()
+        // Repeat = really spoken inside the window, or the identical
+        // notification is already speaking / queued right now.
+        val isRepeat = Logic.isRepeat(
+            hash, Prefs.spokenRecords(this), now, REPEAT_WINDOW_MS
+        ) || SpeakEngine.isActiveHash(hash)
+        val extras = notification.extras
+        val hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
+        val isProgressLike = Logic.isProgressLike(
+            isOngoing = sbn.isOngoing,
+            category = notification.category,
+            hasProgress = hasProgress
+        )
+
+        val input = Logic.Input(
+            masterEnabled = Prefs.masterEnabled(this),
+            appSelected = packageName in Prefs.selectedApps(this),
+            isGroupSummary =
+                (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
+            skipGroupSummary = Prefs.skipGroupSummary(this),
+            quietEnabled = Prefs.quietEnabled(this),
+            inQuietWindow = Logic.inQuietTime(
+                minuteOfDay,
+                Prefs.quietStart(this),
+                Prefs.quietEnd(this)
+            ),
+            screenOnSpeak = Prefs.screenOnSpeak(this),
+            screenInteractiveAndUnlocked = screenInteractiveAndUnlocked,
+            silentNoSpeak = Prefs.silentNoSpeak(this),
+            ringerSilentOrVibrate = ringerSilentOrVibrate,
+            inCall = SpeakEngine.isInCall(this),
+            hasIgnoreWord = Logic.containsIgnoreWord(
+                "$title $body",
+                ignoreWords
+            ),
+            dedupeEnabled = Prefs.dedupe(this),
+            isRepeat = isRepeat,
+            hasContent = title.isNotBlank() || body.isNotBlank() ||
+                Prefs.readMode(this) == 1,
+            isProgressLike = isProgressLike
+        )
+
+        val reason = Logic.ignoreReason(input)
+        if (reason != null) {
+            Prefs.addHistory(
+                this,
+                Prefs.HistoryEntry(now, appLabel, title, body, "没念：$reason")
+            )
+            return
+        }
+
+        val speech = Logic.composeSpeech(
+            appLabel = appLabel,
+            title = title,
+            body = body,
+            mode = Prefs.readMode(this),
+            maxLength = Prefs.maxLength(this)
+        )
+        // Record the real outcome, not the intention: the entry
+        // starts as queued and is rewritten when speaking finishes,
+        // is stopped, or fails. Dedupe only counts finished speech.
+        val historyId = Prefs.addHistory(
+            this,
+            Prefs.HistoryEntry(now, appLabel, title, body, "排队中")
+        )
+        val appContext = applicationContext
+        SpeakEngine.speak(this, speech, dedupeHash = hash) { outcome ->
+            when (outcome) {
+                SpeakEngine.Outcome.DONE -> {
+                    Prefs.recordSpoken(appContext, hash, System.currentTimeMillis())
+                    Prefs.updateHistoryResult(appContext, historyId, "已朗读")
+                }
+                SpeakEngine.Outcome.STOPPED ->
+                    Prefs.updateHistoryResult(appContext, historyId, "没念完：被停下")
+                SpeakEngine.Outcome.FAILED ->
+                    Prefs.updateHistoryResult(appContext, historyId, "没念成：语音引擎出错")
+            }
+        }
+    }
+
+    private fun appLabel(packageName: String): String = try {
+        val info = packageManager.getApplicationInfo(packageName, 0)
+        packageManager.getApplicationLabel(info).toString()
+    } catch (e: Exception) {
+        packageName
+    }
+
+    /**
+     * Pull a title and body out of a notification, covering the styles chat
+     * apps such as WeChat use: plain text, big text, inbox lines and the
+     * messaging style with per-message sender and text.
+     */
+    private fun extractText(notification: Notification): Pair<String, String> {
+        val extras = notification.extras
+        var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            ?.trim().orEmpty()
+        var body = ""
+
+        // Messaging style: speak the newest message. Chat apps such as
+        // WeChat put each message in EXTRA_MESSAGES as a bundle with
+        // sender and text entries.
+        val messageBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (!messageBundles.isNullOrEmpty()) {
+            val last = messageBundles.last() as? android.os.Bundle
+            if (last != null) {
+                val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    last.getParcelable<android.app.Person>("sender_person")
+                } else {
+                    null
+                }
+                val sender = person?.name?.toString()?.trim()
+                    ?: last.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                val text = last.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (sender.isNotEmpty()) title = sender
+                if (text.isNotEmpty()) body = text
+            }
+        }
+
+        if (body.isEmpty()) {
+            body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                ?.trim().orEmpty()
+        }
+        if (body.isEmpty()) {
+            body = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                ?.trim().orEmpty()
+        }
+        if (body.isEmpty()) {
+            val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            if (!lines.isNullOrEmpty()) {
+                body = lines.joinToString("，") { it.toString().trim() }
+            }
+        }
+        if (body.isEmpty()) {
+            body = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+                ?.trim().orEmpty()
+        }
+        if (title.isEmpty()) {
+            title = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+                ?.trim().orEmpty()
+        }
+        return title to body
+    }
+
+    companion object {
+        private const val REPEAT_WINDOW_MS = 5 * 60 * 1000L
+        private const val MAX_REBIND_ATTEMPTS = 5
+        private const val REBIND_BASE_DELAY_MS = 2_000L
+    }
+}
