@@ -2,6 +2,8 @@ package com.dustan.speak
 
 import android.content.Context
 import android.content.Intent
+import android.app.Activity
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.pm.ApplicationInfo
@@ -198,9 +200,28 @@ private enum class UpdatePhase {
 
 private const val ONE_DAY_MILLIS = 24L * 60 * 60 * 1000
 
+/** 后台隐藏：把当前任务从多任务列表里藏起来或恢复显示。
+ *  只影响最近任务列表，不影响桌面图标和通知朗读。 */
+private fun applyHideFromRecents(activity: Activity, hide: Boolean) {
+    try {
+        val manager = activity.getSystemService(ActivityManager::class.java)
+        manager?.appTasks?.forEach { task ->
+            try {
+                task.setExcludeFromRecents(hide)
+            } catch (e: Exception) {
+                // 个别机型不让改就跳过，不影响其他功能。
+            }
+        }
+    } catch (e: Exception) {
+        // 同上，静默跳过。
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 重启应用/手机后首次打开，按保存的选择重新隐藏。
+        applyHideFromRecents(this, Prefs.hideFromRecents(this))
         setContent {
             val context = LocalContext.current
             var themeMode by remember {
@@ -245,6 +266,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 回到前台再应用一次，防止系统把隐藏状态重置。
+        applyHideFromRecents(this, Prefs.hideFromRecents(this))
     }
 }
 
@@ -1739,6 +1766,9 @@ private fun openBatteryOptimizationSettings(context: Context) {
 @Composable
 private fun KeepAliveDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    var hideFromRecents by remember {
+        mutableStateOf(Prefs.hideFromRecents(context))
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Panel,
@@ -1746,7 +1776,7 @@ private fun KeepAliveDialog(onDismiss: () -> Unit) {
         text = {
             Column {
                 Text(
-                    "有些手机会把后台应用停掉，停了就不念了。把这两处打开，能稳很多。",
+                    "有些手机会把后台应用停掉，停了就不念了。把下面几处打开，能稳很多。",
                     color = Muted,
                     fontSize = 13.sp
                 )
@@ -1773,6 +1803,31 @@ private fun KeepAliveDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = { openBatteryOptimizationSettings(context) }) {
                     Text("去设置电池优化", color = Silver)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("后台隐藏", color = Ink, fontSize = 15.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "多任务列表里不显示，一键清理时不容易被清掉",
+                            color = Muted,
+                            fontSize = 13.sp
+                        )
+                    }
+                    QuietSwitch(
+                        checked = hideFromRecents,
+                        onCheckedChange = { value ->
+                            hideFromRecents = value
+                            Prefs.setHideFromRecents(context, value)
+                            (context as? Activity)?.let { activity ->
+                                applyHideFromRecents(activity, value)
+                            }
+                        }
+                    )
                 }
             }
         },

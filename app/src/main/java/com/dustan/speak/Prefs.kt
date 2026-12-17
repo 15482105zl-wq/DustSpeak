@@ -37,6 +37,13 @@ object Prefs {
     fun setShakeStop(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean("shake_stop", value).commit()
 
+    /** 后台隐藏：多任务列表里不显示，默认关。 */
+    fun hideFromRecents(context: Context): Boolean =
+        prefs(context).getBoolean("hide_from_recents", false)
+
+    fun setHideFromRecents(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("hide_from_recents", value).commit()
+
     /** Appearance: 0 = follow system (default), 1 = light, 2 = dark.
      *  Existing installs have no key, so they follow the system. */
     fun themeMode(context: Context): Int =
