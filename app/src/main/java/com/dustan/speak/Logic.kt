@@ -41,6 +41,51 @@ object Logic {
         mode == AUDIO_MODE_RINGTONE || mode == AUDIO_MODE_IN_CALL ||
             mode == AUDIO_MODE_IN_COMMUNICATION
 
+    fun isRingingAudioMode(mode: Int): Boolean =
+        mode == AUDIO_MODE_RINGTONE
+
+    /** Answered call (handset or VoIP): everything stops. */
+    fun isAnsweredCallAudioMode(mode: Int): Boolean =
+        mode == AUDIO_MODE_IN_CALL || mode == AUDIO_MODE_IN_COMMUNICATION
+
+    /** Notification category for incoming calls (CATEGORY_CALL). */
+    fun isCallCategory(category: String?): Boolean = category == "call"
+
+    /**
+     * Whether an utterance may start in this audio mode. While the
+     * phone is ringing only the incoming-call announcement itself may
+     * speak; once the call is answered nothing may.
+     */
+    fun canSpeakInAudioMode(mode: Int, isCallAnnouncement: Boolean): Boolean =
+        when {
+            isAnsweredCallAudioMode(mode) -> false
+            isRingingAudioMode(mode) -> isCallAnnouncement
+            else -> true
+        }
+
+    /**
+     * Whether speech already under way must stop for this audio mode.
+     * Ringing stops ordinary speech but never the call announcement;
+     * an answered call stops everything, announcement included.
+     */
+    fun shouldStopForAudioMode(mode: Int, isCallAnnouncement: Boolean): Boolean =
+        !canSpeakInAudioMode(mode, isCallAnnouncement)
+
+    /**
+     * Incoming-call announcement: who is calling, once. The caller is
+     * the notification title; the body is usually a generic label
+     * ("来电", "语音通话") and is only used when there is no title.
+     */
+    fun composeCallSpeech(appLabel: String, title: String, body: String): String {
+        val caller = title.trim()
+        val label = body.trim()
+        return when {
+            caller.isNotEmpty() -> "$appLabel，${caller}来电"
+            label.isNotEmpty() -> "$appLabel，$label"
+            else -> "$appLabel 来电"
+        }
+    }
+
     enum class ListenerRecovery { NONE, REBIND, TOGGLE_COMPONENT }
 
     /**
@@ -236,7 +281,13 @@ object Logic {
         val isProgressLike: Boolean = false,
         val groupHasChildren: Boolean = false,
         val mediaVolumeZero: Boolean = false,
-        val doNotDisturb: Boolean = false
+        val doNotDisturb: Boolean = false,
+        /** "勿扰时不念" switch; off means DND does not block speech. */
+        val dndNoSpeak: Boolean = true,
+        /** Category CALL: exempt from the ringing state only. */
+        val isCallNotification: Boolean = false,
+        /** Phone is ringing (MODE_RINGTONE), call not answered yet. */
+        val ringing: Boolean = false
     )
 
     /** Returns null when the notification should be spoken, otherwise the
@@ -248,11 +299,16 @@ object Logic {
             input.isGroupSummary, input.skipGroupSummary, input.groupHasChildren
         ) -> "合并通知，已跳过"
         input.quietEnabled && input.inQuietWindow -> "夜里不打扰时段"
-        input.doNotDisturb -> "勿扰模式"
+        input.dndNoSpeak && input.doNotDisturb -> "勿扰模式"
         input.mediaVolumeZero -> "媒体音量是 0"
         !input.screenOnSpeak && input.screenInteractiveAndUnlocked -> "亮屏时不念"
         input.silentNoSpeak && input.ringerSilentOrVibrate -> "手机静音或震动"
+        // Answered call blocks everything. Ringing blocks ordinary
+        // notifications, but a call notification is announced once;
+        // it still passed every rule above (quiet hours, DND,
+        // silent/vibrate, volume) like anything else.
         input.inCall -> "通话中"
+        input.ringing && !input.isCallNotification -> "响铃中"
         input.hasIgnoreWord -> "带不想听的词"
         input.isProgressLike -> "进行中的通知，已跳过"
         input.dedupeEnabled && input.isRepeat -> "重复的通知"

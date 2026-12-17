@@ -141,6 +141,109 @@ class LogicTest {
     }
 
     @Test
+    fun callAnnouncementWhileRinging() {
+        // Category recognition.
+        assertTrue(Logic.isCallCategory("call"))
+        assertFalse(Logic.isCallCategory("msg"))
+        assertFalse(Logic.isCallCategory(null))
+        // Ringing: call notification announces, ordinary message waits.
+        assertNull(
+            Logic.ignoreReason(
+                baseInput().copy(ringing = true, isCallNotification = true)
+            )
+        )
+        assertEquals(
+            "响铃中",
+            Logic.ignoreReason(baseInput().copy(ringing = true))
+        )
+        // Answered: everything stops, announcement included.
+        assertEquals(
+            "通话中",
+            Logic.ignoreReason(
+                baseInput().copy(inCall = true, isCallNotification = true)
+            )
+        )
+        // Call announcement still obeys silent / DND / volume rules.
+        assertEquals(
+            "手机静音或震动",
+            Logic.ignoreReason(
+                baseInput().copy(
+                    ringing = true, isCallNotification = true,
+                    ringerSilentOrVibrate = true
+                )
+            )
+        )
+        assertEquals(
+            "勿扰模式",
+            Logic.ignoreReason(
+                baseInput().copy(
+                    ringing = true, isCallNotification = true,
+                    doNotDisturb = true
+                )
+            )
+        )
+        assertEquals(
+            "媒体音量是 0",
+            Logic.ignoreReason(
+                baseInput().copy(
+                    ringing = true, isCallNotification = true,
+                    mediaVolumeZero = true
+                )
+            )
+        )
+        // Engine gate: ringing lets only the announcement speak,
+        // answered lets nothing speak, normal lets everything.
+        assertTrue(Logic.canSpeakInAudioMode(Logic.AUDIO_MODE_RINGTONE, true))
+        assertFalse(Logic.canSpeakInAudioMode(Logic.AUDIO_MODE_RINGTONE, false))
+        assertFalse(Logic.canSpeakInAudioMode(Logic.AUDIO_MODE_IN_CALL, true))
+        assertFalse(
+            Logic.canSpeakInAudioMode(Logic.AUDIO_MODE_IN_COMMUNICATION, true)
+        )
+        assertTrue(Logic.canSpeakInAudioMode(0, false))
+        assertFalse(Logic.shouldStopForAudioMode(Logic.AUDIO_MODE_RINGTONE, true))
+        assertTrue(Logic.shouldStopForAudioMode(Logic.AUDIO_MODE_RINGTONE, false))
+        assertTrue(Logic.shouldStopForAudioMode(Logic.AUDIO_MODE_IN_CALL, true))
+        // Who is calling, once.
+        assertEquals("微信，张三来电", Logic.composeCallSpeech("微信", "张三", "语音通话"))
+        assertEquals("电话，李四来电", Logic.composeCallSpeech("电话", "李四", ""))
+        assertEquals("微信，语音通话", Logic.composeCallSpeech("微信", "", "语音通话"))
+        assertEquals("电话 来电", Logic.composeCallSpeech("电话", "", ""))
+    }
+
+    @Test
+    fun dndSwitchControlsBlocking() {
+        // Default on: DND blocks.
+        assertEquals(
+            "勿扰模式",
+            Logic.ignoreReason(baseInput().copy(doNotDisturb = true))
+        )
+        // Switched off: DND no longer blocks, call or message.
+        assertNull(
+            Logic.ignoreReason(
+                baseInput().copy(doNotDisturb = true, dndNoSpeak = false)
+            )
+        )
+        assertNull(
+            Logic.ignoreReason(
+                baseInput().copy(
+                    doNotDisturb = true, dndNoSpeak = false,
+                    ringing = true, isCallNotification = true
+                )
+            )
+        )
+        // Switch off does not disable other rules.
+        assertEquals(
+            "手机静音或震动",
+            Logic.ignoreReason(
+                baseInput().copy(
+                    doNotDisturb = true, dndNoSpeak = false,
+                    ringerSilentOrVibrate = true
+                )
+            )
+        )
+    }
+
+    @Test
     fun listenerRecoveryDecision() {
         assertEquals(
             Logic.ListenerRecovery.NONE,

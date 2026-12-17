@@ -63,6 +63,14 @@ class SpeakService : NotificationListenerService() {
         // notification content is never stored in the history.
         if (packageName !in Prefs.selectedApps(this)) return
 
+        val isCallNotification = Logic.isCallCategory(notification.category)
+        // One announcement per incoming call: the same call
+        // notification is reposted as it updates (timer, buttons),
+        // and those updates must not announce again. The key is
+        // remembered once an announcement is accepted and forgotten
+        // when the notification goes away.
+        if (isCallNotification && sbn.key in announcedCallKeys) return
+
         val appLabel = appLabel(packageName)
         val (title, body) = extractText(notification)
         val now = System.currentTimeMillis()
@@ -93,7 +101,14 @@ class SpeakService : NotificationListenerService() {
             audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
         val ignoreWords = Logic.parseIgnoreWords(Prefs.ignoreWords(this))
-        val hash = listOf(packageName, title, body).joinToString("|").hashCode()
+        // Call notifications hash on caller only: the body changes
+        // as the call updates, and that must not defeat dedupe.
+        val hash = if (isCallNotification) {
+            listOf(packageName, "call", title).joinToString("|").hashCode()
+        } else {
+            listOf(packageName, title, body).joinToString("|").hashCode()
+        }
+        val audioMode = SpeakEngine.audioMode(this)
         // Repeat = really spoken inside the window, or the identical
         // notification is already speaking / queued right now.
         val isRepeat = Logic.isRepeat(
@@ -123,7 +138,7 @@ class SpeakService : NotificationListenerService() {
             screenInteractiveAndUnlocked = screenInteractiveAndUnlocked,
             silentNoSpeak = Prefs.silentNoSpeak(this),
             ringerSilentOrVibrate = ringerSilentOrVibrate,
-            inCall = SpeakEngine.isInCall(this),
+            inCall = Logic.isAnsweredCallAudioMode(audioMode),
             hasIgnoreWord = Logic.containsIgnoreWord(
                 "$title $body",
                 ignoreWords
@@ -135,7 +150,10 @@ class SpeakService : NotificationListenerService() {
             isProgressLike = isProgressLike,
             groupHasChildren = groupHasChildren(sbn, notification),
             mediaVolumeZero = mediaVolumeZero,
-            doNotDisturb = doNotDisturb
+            doNotDisturb = doNotDisturb,
+            dndNoSpeak = Prefs.dndNoSpeak(this),
+            isCallNotification = isCallNotification,
+            ringing = Logic.isRingingAudioMode(audioMode)
         )
 
         val reason = Logic.ignoreReason(input)
@@ -147,13 +165,19 @@ class SpeakService : NotificationListenerService() {
             return
         }
 
-        val speech = Logic.composeSpeech(
-            appLabel = appLabel,
-            title = title,
-            body = body,
-            mode = Prefs.readMode(this),
-            maxLength = Prefs.maxLength(this)
-        )
+        val speech = if (isCallNotification) {
+            // Announce who is calling, once, whatever the read mode.
+            announcedCallKeys += sbn.key
+            Logic.composeCallSpeech(appLabel, title, body)
+        } else {
+            Logic.composeSpeech(
+                appLabel = appLabel,
+                title = title,
+                body = body,
+                mode = Prefs.readMode(this),
+                maxLength = Prefs.maxLength(this)
+            )
+        }
         // Record the real outcome, not the intention: the entry
         // starts as queued and is rewritten when speaking finishes,
         // is stopped, or fails. Dedupe only counts finished speech.
@@ -162,7 +186,11 @@ class SpeakService : NotificationListenerService() {
             Prefs.HistoryEntry(now, appLabel, title, body, "排队中")
         )
         val appContext = applicationContext
-        SpeakEngine.speak(this, speech, dedupeHash = hash) { outcome ->
+        SpeakEngine.speak(
+            this, speech,
+            dedupeHash = hash,
+            isCallAnnouncement = isCallNotification
+        ) { outcome ->
             when (outcome) {
                 SpeakEngine.Outcome.DONE -> {
                     Prefs.recordSpoken(appContext, hash, System.currentTimeMillis())
@@ -264,7 +292,18 @@ class SpeakService : NotificationListenerService() {
         return title to body
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        // The call is over (answered, rejected or missed); a later
+        // call reusing this key may announce again.
+        if (sbn != null) announcedCallKeys -= sbn.key
+    }
+
     companion object {
+        /** Keys of call notifications already announced, so reposts
+         *  of the same incoming call never announce twice. */
+        private val announcedCallKeys: MutableSet<String> =
+            java.util.Collections.synchronizedSet(mutableSetOf())
+
         private const val MAX_REBIND_ATTEMPTS = 5
         private const val REBIND_BASE_DELAY_MS = 2_000L
 

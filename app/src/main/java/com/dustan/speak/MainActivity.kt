@@ -1477,7 +1477,7 @@ private fun currentMuteReason(context: Context): String? {
     } catch (e: Exception) {
         false
     }
-    if (doNotDisturb) {
+    if (doNotDisturb && Prefs.dndNoSpeak(context)) {
         return "勿扰模式中，关闭后继续念"
     }
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -1911,6 +1911,7 @@ private fun SettingsScreen(
     var ignoreWords by remember { mutableStateOf(Prefs.ignoreWords(context)) }
     var screenOnSpeak by remember { mutableStateOf(Prefs.screenOnSpeak(context)) }
     var silentNoSpeak by remember { mutableStateOf(Prefs.silentNoSpeak(context)) }
+    var dndNoSpeak by remember { mutableStateOf(Prefs.dndNoSpeak(context)) }
     var quietEnabled by remember { mutableStateOf(Prefs.quietEnabled(context)) }
     var quietStart by remember { mutableStateOf(Prefs.quietStart(context)) }
     var quietEnd by remember { mutableStateOf(Prefs.quietEnd(context)) }
@@ -1964,6 +1965,15 @@ private fun SettingsScreen(
                 onCheckedChange = {
                     silentNoSpeak = it
                     Prefs.setSilentNoSpeak(context, it)
+                }
+            )
+            SwitchRow(rowHeight = 68, titleSize = 16, descSize = 12,
+                title = "勿扰时不念",
+                subtitle = "手机开了勿扰或开车模式时不出声",
+                checked = dndNoSpeak,
+                onCheckedChange = {
+                    dndNoSpeak = it
+                    Prefs.setDndNoSpeak(context, it)
                 }
             )
             SwitchRow(rowHeight = 68, titleSize = 16, descSize = 12,

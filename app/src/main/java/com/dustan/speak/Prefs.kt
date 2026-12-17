@@ -129,6 +129,13 @@ object Prefs {
     fun setSilentNoSpeak(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean("silent_no_speak", value).commit()
 
+    /** 勿扰时不念, on by default. Off: DND no longer blocks speech. */
+    fun dndNoSpeak(context: Context): Boolean =
+        prefs(context).getBoolean("dnd_no_speak", true)
+
+    fun setDndNoSpeak(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("dnd_no_speak", value).commit()
+
     fun quietEnabled(context: Context): Boolean =
         prefs(context).getBoolean("quiet_enabled", false)
 

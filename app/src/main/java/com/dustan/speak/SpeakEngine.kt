@@ -33,7 +33,9 @@ import kotlin.math.sqrt
  *   intercepted. Known limit: at maximum or minimum volume a press does not
  *   change the volume, so nothing is detected.
  * - Phone calls and ringing: speaking stops when the audio mode
- *   enters a call or starts ringing (MODE_RINGTONE).
+ *   enters a call or starts ringing (MODE_RINGTONE). The one
+ *   exception is the incoming-call announcement itself, which is
+ *   spoken once while ringing and stopped if the call is answered.
  *   The mode is polled while speaking, so this works on every Android
  *   version DustSpeak supports, not only Android 12+.
  *
@@ -54,6 +56,7 @@ object SpeakEngine {
     private class Item(
         val text: String,
         val dedupeHash: Int?,
+        val isCallAnnouncement: Boolean = false,
         val onResult: (Outcome) -> Unit
     )
 
@@ -90,8 +93,10 @@ object SpeakEngine {
     private val callPoll = object : Runnable {
         override fun run() {
             val ctx = appContext ?: return
-            if (current == null) return
-            if (isInCall(ctx)) {
+            val item = current ?: return
+            // Ringing stops ordinary speech but not the call
+            // announcement; answering the call stops everything.
+            if (Logic.shouldStopForAudioMode(audioMode(ctx), item.isCallAnnouncement)) {
                 stopAll()
                 return
             }
@@ -104,6 +109,7 @@ object SpeakEngine {
         context: Context,
         text: String,
         dedupeHash: Int? = null,
+        isCallAnnouncement: Boolean = false,
         onResult: (Outcome) -> Unit = {}
     ) {
         if (text.isBlank()) {
@@ -112,12 +118,30 @@ object SpeakEngine {
         }
         val ctx = context.applicationContext
         appContext = ctx
-        // Bound the queue so a notification flood cannot build up an
-        // endless backlog; the oldest waiting item is reported stopped.
-        while (queue.size >= MAX_QUEUE) {
-            queue.removeFirst().onResult(Outcome.STOPPED)
+        if (isCallAnnouncement) {
+            // The call announcement preempts ordinary speech: ringing
+            // is about to silence it anyway, and the announcement
+            // must not sit in the queue behind it (the call poll
+            // would drop it together with everything else). Queued
+            // ordinary items are dropped, not held until after the
+            // call. An announcement already speaking is left alone.
+            val queued = queue.filter { !it.isCallAnnouncement }
+            queue.removeAll(queued.toSet())
+            queued.forEach { it.onResult(Outcome.STOPPED) }
+            val item = current
+            if (item != null && !item.isCallAnnouncement) {
+                finishCurrent(Outcome.STOPPED, stopEngine = true)
+            }
+            queue.addFirst(Item(text, dedupeHash, true, onResult))
+        } else {
+            // Bound the queue so a notification flood cannot build up
+            // an endless backlog; the oldest waiting item is
+            // reported stopped.
+            while (queue.size >= MAX_QUEUE) {
+                queue.removeFirst().onResult(Outcome.STOPPED)
+            }
+            queue.addLast(Item(text, dedupeHash, false, onResult))
         }
-        queue.addLast(Item(text, dedupeHash, onResult))
         ensureTts(ctx)
         if (ttsReady) speakNext()
     }
@@ -178,10 +202,14 @@ object SpeakEngine {
         syncListeners(ctx)
     }
 
-    fun isInCall(context: Context): Boolean {
+    fun audioMode(context: Context): Int {
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return Logic.isCallAudioMode(manager.mode)
+        return manager.mode
     }
+
+    /** Ringing or answered call; used where nothing may speak. */
+    fun isInCall(context: Context): Boolean =
+        Logic.isCallAudioMode(audioMode(context))
 
     // ---- Engine lifecycle ----
 
@@ -297,6 +325,18 @@ object SpeakEngine {
         val ctx = appContext ?: return
         val engine = tts ?: return
         if (!ttsReady || current != null) return
+        // Nothing ordinary may start while ringing, and nothing at
+        // all once the call is answered. Items that were queued
+        // before the phone started ringing are dropped here instead
+        // of speaking over the ringtone; a queued call announcement
+        // behind them still gets its turn.
+        while (true) {
+            val head = queue.firstOrNull() ?: break
+            if (Logic.canSpeakInAudioMode(audioMode(ctx), head.isCallAnnouncement)) {
+                break
+            }
+            queue.removeFirst().onResult(Outcome.STOPPED)
+        }
         val next = queue.removeFirstOrNull()
         if (next == null) {
             onSpeakingEnded()
