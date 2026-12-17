@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -1831,7 +1832,15 @@ private fun KeepAliveDialog(onDismiss: () -> Unit) {
         containerColor = Panel,
         title = { Text("保活引导", color = Ink, fontFamily = FontFamily.Serif) },
         text = {
-            Column {
+            // Scrollable body so small screens / large fonts can still
+            // reach the bottom switch; on a normal phone the content
+            // fits under the cap and nothing scrolls.
+            val maxBodyHeight =
+                (LocalConfiguration.current.screenHeightDp * 0.62f).dp
+            Column(
+                modifier = Modifier.heightIn(max = maxBodyHeight)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     "有些手机会把后台应用停掉，停了就不念了。把下面几处打开，能稳很多。",
                     color = Muted,
