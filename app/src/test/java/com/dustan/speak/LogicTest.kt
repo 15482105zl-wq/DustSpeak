@@ -459,6 +459,74 @@ class LogicTest {
     }
 
     @Test
+    fun preStartFailureRetriesOnceOnly() {
+        // Failed before starting, never retried: rebuild and retry.
+        assertEquals(
+            Logic.PreStartFailureAction.RETRY_ONCE,
+            Logic.preStartFailureAction(started = false, alreadyRetried = false)
+        )
+        // Second pre-start failure: give up, report failed.
+        assertEquals(
+            Logic.PreStartFailureAction.FAIL,
+            Logic.preStartFailureAction(started = false, alreadyRetried = true)
+        )
+    }
+
+    @Test
+    fun startedUtteranceNeverRetried() {
+        assertEquals(
+            Logic.PreStartFailureAction.FAIL,
+            Logic.preStartFailureAction(started = true, alreadyRetried = false)
+        )
+        assertEquals(
+            Logic.PreStartFailureAction.FAIL,
+            Logic.preStartFailureAction(started = true, alreadyRetried = true)
+        )
+    }
+
+    @Test
+    fun engineShutsDownOnlyWhenQueueEmpty() {
+        assertTrue(Logic.shouldShutdownEngine(queueEmpty = true, hasCurrent = false))
+        assertFalse(Logic.shouldShutdownEngine(queueEmpty = false, hasCurrent = false))
+        assertFalse(Logic.shouldShutdownEngine(queueEmpty = true, hasCurrent = true))
+        assertFalse(Logic.shouldShutdownEngine(queueEmpty = false, hasCurrent = true))
+    }
+
+    @Test
+    fun staleEngineCallbacksIgnored() {
+        // Current generation + current utterance: counts.
+        assertTrue(Logic.isCurrentEngineCallback(3, 3, "dustspeak-7", "dustspeak-7"))
+        // Late callback from the shut-down previous engine.
+        assertFalse(Logic.isCurrentEngineCallback(2, 3, "dustspeak-7", "dustspeak-7"))
+        // Old utterance on the current engine.
+        assertFalse(Logic.isCurrentEngineCallback(3, 3, "dustspeak-6", "dustspeak-7"))
+        // Null ids never count.
+        assertFalse(Logic.isCurrentEngineCallback(3, 3, null, "dustspeak-7"))
+        assertFalse(Logic.isCurrentEngineCallback(3, 3, "dustspeak-7", null))
+    }
+
+    @Test
+    fun callAnnouncementDroppedAfterRingingEnds() {
+        // While ringing the announcement speaks, ordinary drops.
+        assertFalse(
+            Logic.shouldDropQueuedItem(Logic.AUDIO_MODE_RINGTONE, true)
+        )
+        assertTrue(
+            Logic.shouldDropQueuedItem(Logic.AUDIO_MODE_RINGTONE, false)
+        )
+        // Ringing over: announcement is not made up late.
+        assertTrue(Logic.shouldDropQueuedItem(0, true))
+        assertFalse(Logic.shouldDropQueuedItem(0, false))
+        // Answered call drops everything.
+        assertTrue(
+            Logic.shouldDropQueuedItem(Logic.AUDIO_MODE_IN_CALL, true)
+        )
+        assertTrue(
+            Logic.shouldDropQueuedItem(Logic.AUDIO_MODE_IN_CALL, false)
+        )
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

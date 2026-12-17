@@ -99,6 +99,59 @@ object Logic {
         !canSpeakInAudioMode(mode, isCallAnnouncement)
 
     /**
+     * Whether a queued item must be dropped instead of started now.
+     * On top of [canSpeakInAudioMode]: a call announcement is only
+     * spoken while the phone is actually ringing. If ringing ended
+     * while it waited (engine rebuilding, queue ahead of it), it is
+     * dropped, never announced late.
+     */
+    fun shouldDropQueuedItem(mode: Int, isCallAnnouncement: Boolean): Boolean =
+        !canSpeakInAudioMode(mode, isCallAnnouncement) ||
+            (isCallAnnouncement && !isRingingAudioMode(mode))
+
+    enum class PreStartFailureAction { RETRY_ONCE, FAIL }
+
+    /**
+     * An utterance that failed before it started speaking (speak()
+     * returned ERROR, onError before onStart, or no onStart within
+     * the start timeout) is spoken once more on a rebuilt engine.
+     * Once it has started, or after that one retry, it fails.
+     */
+    fun preStartFailureAction(
+        started: Boolean,
+        alreadyRetried: Boolean
+    ): PreStartFailureAction =
+        if (!started && !alreadyRetried) {
+            PreStartFailureAction.RETRY_ONCE
+        } else {
+            PreStartFailureAction.FAIL
+        }
+
+    /**
+     * The TTS engine is shut down as soon as nothing is speaking and
+     * nothing is queued, and recreated for the next notification.
+     * An engine kept alive across idle time or a background cleanup
+     * is exactly the one that swallows the first notification.
+     */
+    fun shouldShutdownEngine(queueEmpty: Boolean, hasCurrent: Boolean): Boolean =
+        queueEmpty && !hasCurrent
+
+    /**
+     * A callback only counts when it comes from the current engine
+     * generation and, for utterance callbacks, the current utterance.
+     * Late callbacks from a shut-down engine are ignored.
+     */
+    fun isCurrentEngineCallback(
+        callbackGeneration: Int,
+        currentGeneration: Int,
+        callbackUtteranceId: String?,
+        currentUtteranceId: String?
+    ): Boolean =
+        callbackGeneration == currentGeneration &&
+            callbackUtteranceId != null &&
+            callbackUtteranceId == currentUtteranceId
+
+    /**
      * Incoming-call announcement: who is calling, once. The caller is
      * the notification title; the body is usually a generic label
      * ("来电", "语音通话") and is only used when there is no title.

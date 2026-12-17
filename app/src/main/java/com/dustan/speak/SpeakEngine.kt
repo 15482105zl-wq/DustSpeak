@@ -39,16 +39,28 @@ import kotlin.math.sqrt
  *   The mode is polled while speaking, so this works on every Android
  *   version DustSpeak supports, not only Android 12+.
  *
- * Reliability rules:
- * - Every utterance carries an id; late callbacks for an old utterance
- *   are ignored instead of killing the state of the current one.
+ * Reliability rules (following upstream Voice Notify's
+ * onDoneSpeaking / restartTts):
+ * - The engine lives only while there is something to say. When the
+ *   queue is fully spoken or stopped, it is shut down and dropped;
+ *   the next notification creates a fresh engine. An engine kept
+ *   alive across idle time or a background cleanup swallows the
+ *   first notification after it.
+ * - An utterance that fails before it starts (speak() returns
+ *   ERROR, onError before onStart, or no onStart within about
+ *   5 seconds) is spoken once more on a rebuilt engine, at most
+ *   once. One that already started is never repeated.
+ * - Every engine generation and utterance carries an id; late
+ *   callbacks from a shut-down engine or an old utterance are
+ *   ignored instead of killing the state of the current one.
  * - A watchdog ends an utterance whose done/error callback never
  *   arrives, rebuilds the engine and moves on to the next item.
  * - Engine init failure retries a few times; queued items are only
  *   reported failed after that, never dropped silently.
  * - Stopping (circle tap / volume / shake) ends the current
- *   utterance only. The queue is cleared for a call, the master
- *   switch, or a long press on the circle.
+ *   utterance only, including while the engine is rebuilding.
+ *   The queue is cleared for a call, the master switch, or a long
+ *   press on the circle.
  */
 object SpeakEngine {
 
@@ -59,16 +71,29 @@ object SpeakEngine {
         val dedupeHash: Int?,
         val isCallAnnouncement: Boolean = false,
         val onResult: (Outcome) -> Unit
-    )
+    ) {
+        /** Already spoken once more after a pre-start failure. */
+        var retried = false
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsInitAttempts = 0
+
+    /**
+     * Bumped on every engine creation and shutdown. Callbacks carry
+     * the generation they belong to, so a late init/utterance
+     * callback from a shut-down engine can never touch the new one.
+     */
+    private var engineGeneration = 0
     private val queue = ArrayDeque<Item>()
     private var current: Item? = null
     private var currentUtteranceId: String? = null
+
+    /** onStart arrived for the current utterance. */
+    private var currentStarted = false
     private var utteranceCounter = 0
     private var utteranceStartedAt = 0L
     private val _speakingState = MutableStateFlow(false)
@@ -90,11 +115,26 @@ object SpeakEngine {
         .build()
 
     private val watchdog = Runnable { onWatchdogTimeout() }
-    private val initWatchdog = Runnable { onInitTimeout() }
+    private var initTimeout: Runnable? = null
+    private var startTimeout: Runnable? = null
     private val callPoll = object : Runnable {
         override fun run() {
             val ctx = appContext ?: return
-            val item = current ?: return
+            val item = current
+            if (item == null) {
+                // Engine rebuilding between utterances: keep polling
+                // so an answered call still drops the queue instead
+                // of speaking after it. Ringing alone leaves the
+                // queue to speakNext, which drops ordinary items and
+                // keeps a call announcement.
+                if (queue.isEmpty()) return
+                if (Logic.isAnsweredCallAudioMode(audioMode(ctx))) {
+                    stopAll()
+                    return
+                }
+                mainHandler.postDelayed(this, CALL_POLL_MS)
+                return
+            }
             // Ringing stops ordinary speech but not the call
             // announcement; answering the call stops everything.
             if (Logic.shouldStopForAudioMode(audioMode(ctx), item.isCallAnnouncement)) {
@@ -143,6 +183,10 @@ object SpeakEngine {
             }
             queue.addLast(Item(text, dedupeHash, false, onResult))
         }
+        // Speaking from the moment something is queued, including
+        // while a fresh engine is still initialising, so the circle
+        // shows "停下" and tap / long-press work during the rebuild.
+        _speakingState.value = true
         ensureTts(ctx)
         if (ttsReady) speakNext()
     }
@@ -160,17 +204,17 @@ object SpeakEngine {
     fun stopCurrent() {
         if (current == null) {
             // Engine is rebuilding between utterances; the circle
-            // still shows "停下", so honour it by dropping the queue.
-            if (queue.isNotEmpty()) {
-                val queued = queue.toList()
-                queue.clear()
-                _speakingState.value = false
-                onSpeakingEnded()
-                queued.forEach { it.onResult(Outcome.STOPPED) }
-            }
+            // still shows "停下", so honour it by dropping the queue
+            // and shutting the half-built engine down.
+            val queued = queue.toList()
+            queue.clear()
+            queued.forEach { it.onResult(Outcome.STOPPED) }
+            shutdownEngineIfIdle()
             return
         }
         finishCurrent(Outcome.STOPPED, stopEngine = true)
+        // Queue behind it keeps the same engine; an empty queue
+        // shuts it down inside speakNext.
         speakNext()
     }
 
@@ -184,12 +228,14 @@ object SpeakEngine {
     fun stopAll() {
         val queued = queue.toList()
         queue.clear()
-        val item = current
-        if (item != null) {
+        if (current != null) {
             finishCurrent(Outcome.STOPPED, stopEngine = true)
         }
         queued.forEach { it.onResult(Outcome.STOPPED) }
-        if (current == null) onSpeakingEnded()
+        // Everything stopped: shut the engine down, even if it was
+        // still initialising. A result callback that queued new
+        // speech above keeps its engine (the idle check sees it).
+        shutdownEngineIfIdle()
     }
 
     /**
@@ -219,13 +265,28 @@ object SpeakEngine {
     private fun ensureTts(ctx: Context) {
         if (tts != null) return
         ttsReady = false
-        mainHandler.removeCallbacks(initWatchdog)
-        mainHandler.postDelayed(initWatchdog, INIT_TIMEOUT_MS)
-        tts = TextToSpeech(ctx) { status ->
+        val generation = ++engineGeneration
+        lateinit var engine: TextToSpeech
+        val timeout = Runnable {
+            synchronized(this) {
+                if (generation == engineGeneration && !ttsReady) {
+                    onInitFailure()
+                }
+            }
+        }
+        initTimeout = timeout
+        mainHandler.postDelayed(timeout, INIT_TIMEOUT_MS)
+        try {
+            engine = TextToSpeech(ctx) { status ->
             mainHandler.post {
                 synchronized(this) {
-                    mainHandler.removeCallbacks(initWatchdog)
-                    val engine = tts ?: return@post
+                    // Late init callback from a shut-down engine:
+                    // it must not configure or kill the new one.
+                    if (generation != engineGeneration || tts !== engine) {
+                        return@post
+                    }
+                    initTimeout?.let { mainHandler.removeCallbacks(it) }
+                    initTimeout = null
                     if (status == TextToSpeech.SUCCESS) {
                         ttsInitAttempts = 0
                         val result = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
@@ -242,17 +303,32 @@ object SpeakEngine {
                         engine.setAudioAttributes(audioAttributes)
                         engine.setOnUtteranceProgressListener(
                             object : UtteranceProgressListener() {
-                                override fun onStart(utteranceId: String?) {}
+                                override fun onStart(utteranceId: String?) {
+                                    mainHandler.post {
+                                        synchronized(this@SpeakEngine) {
+                                            onUtteranceStarted(
+                                                generation, utteranceId
+                                            )
+                                        }
+                                    }
+                                }
+
                                 override fun onDone(utteranceId: String?) {
                                     mainHandler.post {
-                                        onUtteranceFinished(utteranceId, Outcome.DONE)
+                                        onUtteranceFinished(
+                                            generation, utteranceId,
+                                            Outcome.DONE
+                                        )
                                     }
                                 }
 
                                 @Deprecated("Deprecated in Java")
                                 override fun onError(utteranceId: String?) {
                                     mainHandler.post {
-                                        onUtteranceFinished(utteranceId, Outcome.FAILED)
+                                        onUtteranceFinished(
+                                            generation, utteranceId,
+                                            Outcome.FAILED
+                                        )
                                     }
                                 }
 
@@ -261,7 +337,10 @@ object SpeakEngine {
                                     errorCode: Int
                                 ) {
                                     mainHandler.post {
-                                        onUtteranceFinished(utteranceId, Outcome.FAILED)
+                                        onUtteranceFinished(
+                                            generation, utteranceId,
+                                            Outcome.FAILED
+                                        )
                                     }
                                 }
                             }
@@ -269,28 +348,31 @@ object SpeakEngine {
                         ttsReady = true
                         speakNext()
                     } else {
-                        onEngineDead()
+                        onInitFailure()
                     }
                 }
             }
+            }
+            tts = engine
+        } catch (e: Exception) {
+            // Constructor itself blew up: same path as init failure,
+            // never crash the notification service over it.
+            onInitFailure()
         }
     }
 
-    /** Init never answered: treat the engine as dead and rebuild. */
-    @Synchronized
-    private fun onInitTimeout() {
-        if (ttsReady) return
-        onEngineDead()
-    }
-
     /**
-     * Engine failed to initialise or died mid-utterance. Retry a few
-     * times before reporting the queued items as failed, so a flaky
-     * engine does not silently swallow notifications.
+     * Shut the engine down and drop it, invalidating every callback
+     * it may still deliver. The next notification builds a fresh
+     * engine instead of trusting one that sat idle or survived a
+     * background cleanup.
      */
-    @Synchronized
-    private fun onEngineDead() {
-        mainHandler.removeCallbacks(initWatchdog)
+    private fun shutdownEngine() {
+        engineGeneration += 1
+        initTimeout?.let { mainHandler.removeCallbacks(it) }
+        initTimeout = null
+        startTimeout?.let { mainHandler.removeCallbacks(it) }
+        startTimeout = null
         try {
             tts?.shutdown()
         } catch (e: Exception) {
@@ -298,13 +380,62 @@ object SpeakEngine {
         }
         tts = null
         ttsReady = false
+    }
+
+    /**
+     * Queue fully spoken or stopped: shut the engine down now.
+     * While anything is speaking or queued it stays up.
+     */
+    private fun shutdownEngineIfIdle() {
+        if (!Logic.shouldShutdownEngine(queue.isEmpty(), current != null)) {
+            return
+        }
+        _speakingState.value = false
+        onSpeakingEnded()
+        shutdownEngine()
+        ttsInitAttempts = 0
+    }
+
+    /**
+     * The engine is suspect (failed before starting, errored after
+     * starting, or wedged): shut it down and build a fresh one for
+     * whatever is queued, in the same order. Nothing queued means
+     * no rebuild; the next notification creates the engine.
+     */
+    private fun rebuildEngineAndContinue() {
+        shutdownEngine()
+        val ctx = appContext
+        if (ctx != null && queue.isNotEmpty()) {
+            _speakingState.value = true
+            ensureTts(ctx)
+        } else {
+            shutdownEngineIfIdle()
+        }
+    }
+
+    /**
+     * Engine failed to initialise (or init never answered). Retry a
+     * few times before reporting the queued items as failed, so a
+     * flaky engine does not silently swallow notifications.
+     */
+    @Synchronized
+    private fun onInitFailure() {
+        shutdownEngine()
         val ctx = appContext
         if (ctx != null && (queue.isNotEmpty() || current != null) &&
             ttsInitAttempts < MAX_INIT_ATTEMPTS
         ) {
             ttsInitAttempts += 1
             mainHandler.postDelayed(
-                { synchronized(this) { appContext?.let { ensureTts(it) } } },
+                {
+                    synchronized(this) {
+                        // Stopped while waiting: do not resurrect an
+                        // idle engine nobody asked for.
+                        if (queue.isNotEmpty() || current != null) {
+                            appContext?.let { ensureTts(it) }
+                        }
+                    }
+                },
                 INIT_RETRY_DELAY_MS * ttsInitAttempts
             )
             return
@@ -313,12 +444,14 @@ object SpeakEngine {
         val item = current
         current = null
         currentUtteranceId = null
-        _speakingState.value = false
+        currentStarted = false
         val queued = queue.toList()
         queue.clear()
+        _speakingState.value = false
         onSpeakingEnded()
         item?.onResult(Outcome.FAILED)
         queued.forEach { it.onResult(Outcome.FAILED) }
+        shutdownEngineIfIdle()
     }
 
     // ---- Speaking state machine ----
@@ -326,31 +459,49 @@ object SpeakEngine {
     @Synchronized
     private fun speakNext() {
         val ctx = appContext ?: return
-        val engine = tts ?: return
-        if (!ttsReady || current != null) return
+        if (current != null) return
+        if (queue.isEmpty()) {
+            // Fully spoken or stopped: the engine goes away now,
+            // however it got here.
+            shutdownEngineIfIdle()
+            return
+        }
+        val engine = tts
+        if (engine == null) {
+            // Rebuild was requested but no engine exists yet.
+            ensureTts(ctx)
+            return
+        }
+        if (!ttsReady) return // init callback speaks next
         // Nothing ordinary may start while ringing, and nothing at
-        // all once the call is answered. Items that were queued
-        // before the phone started ringing are dropped here instead
-        // of speaking over the ringtone; a queued call announcement
-        // behind them still gets its turn.
+        // all once the call is answered. Items queued before the
+        // phone started ringing are dropped here instead of speaking
+        // over the ringtone; a queued call announcement behind them
+        // still gets its turn. A call announcement whose ringing
+        // already ended is dropped too, never announced late.
         while (true) {
             val head = queue.firstOrNull() ?: break
-            if (Logic.canSpeakInAudioMode(audioMode(ctx), head.isCallAnnouncement)) {
+            if (!Logic.shouldDropQueuedItem(
+                    audioMode(ctx), head.isCallAnnouncement
+                )
+            ) {
                 break
             }
             queue.removeFirst().onResult(Outcome.STOPPED)
         }
         val next = queue.removeFirstOrNull()
         if (next == null) {
-            onSpeakingEnded()
+            shutdownEngineIfIdle()
             return
         }
         current = next
+        currentStarted = false
         _speakingState.value = true
         utteranceStartedAt = SystemClock.elapsedRealtime()
         utteranceCounter += 1
         val utteranceId = "dustspeak-$utteranceCounter"
         currentUtteranceId = utteranceId
+        val generation = engineGeneration
         syncListeners(ctx)
         startCallPoll()
         // Watchdog: generous per-character allowance, so a callback
@@ -360,34 +511,111 @@ object SpeakEngine {
             .coerceAtMost(WATCHDOG_MAX_MS)
         mainHandler.removeCallbacks(watchdog)
         mainHandler.postDelayed(watchdog, timeout)
+        // Start timeout: no onStart within about 5 seconds means
+        // the engine accepted the utterance and swallowed it (the
+        // idle / background-cleanup failure). Rebuild and retry.
+        val startCheck = Runnable {
+            synchronized(this) { onStartTimeout(generation, utteranceId) }
+        }
+        startTimeout = startCheck
+        mainHandler.postDelayed(startCheck, START_TIMEOUT_MS)
         val result = try {
             engine.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         } catch (e: Exception) {
             TextToSpeech.ERROR
         }
         if (result == TextToSpeech.ERROR) {
-            val item = current
-            current = null
-            currentUtteranceId = null
-            mainHandler.removeCallbacks(watchdog)
-            item?.onResult(Outcome.FAILED)
-            // The engine refused the utterance; rebuild it for the
-            // next item instead of trusting it again.
-            onEngineDead()
+            onPreStartFailure(next)
         }
     }
 
     @Synchronized
-    private fun onUtteranceFinished(utteranceId: String?, outcome: Outcome) {
-        // Ignore late callbacks from an utterance that was already
-        // stopped or replaced; they must not kill the current one.
-        if (utteranceId == null || utteranceId != currentUtteranceId) return
+    private fun onUtteranceStarted(generation: Int, utteranceId: String?) {
+        if (!Logic.isCurrentEngineCallback(
+                generation, engineGeneration, utteranceId, currentUtteranceId
+            )
+        ) {
+            return
+        }
+        currentStarted = true
+        startTimeout?.let { mainHandler.removeCallbacks(it) }
+        startTimeout = null
+    }
+
+    @Synchronized
+    private fun onStartTimeout(generation: Int, utteranceId: String) {
+        if (!Logic.isCurrentEngineCallback(
+                generation, engineGeneration, utteranceId, currentUtteranceId
+            ) || currentStarted
+        ) {
+            return
+        }
+        val item = current ?: return
+        onPreStartFailure(item)
+    }
+
+    /**
+     * The current utterance failed before it started speaking:
+     * speak() returned ERROR, onError arrived before onStart, or
+     * onStart never came. Shut the engine down, build a fresh one
+     * and speak the same item once more, ahead of everything queued
+     * behind it. A second pre-start failure (or one after it had
+     * started) is reported failed.
+     */
+    @Synchronized
+    private fun onPreStartFailure(item: Item) {
+        if (current !== item) return
+        val action = Logic.preStartFailureAction(currentStarted, item.retried)
+        current = null
+        currentUtteranceId = null
+        currentStarted = false
+        mainHandler.removeCallbacks(watchdog)
+        startTimeout?.let { mainHandler.removeCallbacks(it) }
+        startTimeout = null
+        if (action == Logic.PreStartFailureAction.RETRY_ONCE) {
+            item.retried = true
+            queue.addFirst(item)
+            _speakingState.value = true
+            rebuildEngineAndContinue()
+        } else {
+            if (queue.isEmpty()) {
+                _speakingState.value = false
+                onSpeakingEnded()
+            }
+            item.onResult(Outcome.FAILED)
+            rebuildEngineAndContinue()
+        }
+    }
+
+    @Synchronized
+    private fun onUtteranceFinished(
+        generation: Int,
+        utteranceId: String?,
+        outcome: Outcome
+    ) {
+        // Ignore late callbacks from a shut-down engine or an
+        // utterance that was already stopped or replaced; they must
+        // not kill the current one.
+        if (!Logic.isCurrentEngineCallback(
+                generation, engineGeneration, utteranceId, currentUtteranceId
+            )
+        ) {
+            return
+        }
+        val item = current ?: return
+        if (outcome == Outcome.FAILED && !currentStarted) {
+            onPreStartFailure(item)
+            return
+        }
         finishCurrent(outcome, stopEngine = false)
         if (outcome == Outcome.FAILED) {
-            // A mid-utterance engine error often means the engine is
-            // gone; rebuild before speaking the next item.
-            onEngineDead()
+            // Error after it had started: never repeated, and the
+            // engine is suspect, so rebuild before the next item
+            // (or shut down when nothing is queued).
+            rebuildEngineAndContinue()
         } else {
+            // Next item keeps this engine; an empty queue shuts it
+            // down inside speakNext.
             speakNext()
         }
     }
@@ -395,22 +623,31 @@ object SpeakEngine {
     @Synchronized
     private fun onWatchdogTimeout() {
         val item = current ?: return
+        if (!currentStarted) {
+            onPreStartFailure(item)
+            return
+        }
         finishCurrent(Outcome.FAILED, stopEngine = true)
         // No callback at all: the engine is wedged. Rebuild it, then
         // carry on with whatever is queued behind.
-        onEngineDead()
+        rebuildEngineAndContinue()
     }
 
     /**
      * End the current utterance exactly once. The utterance id is
      * invalidated first, so the stop() below cannot re-enter through
-     * a late done/error callback.
+     * a late done/error callback. Shutting the engine down when the
+     * queue runs dry is the caller's job (speakNext / stopAll /
+     * rebuild), so a preempting call announcement can reuse it.
      */
     private fun finishCurrent(outcome: Outcome, stopEngine: Boolean) {
         val item = current ?: return
         current = null
         currentUtteranceId = null
+        currentStarted = false
         mainHandler.removeCallbacks(watchdog)
+        startTimeout?.let { mainHandler.removeCallbacks(it) }
+        startTimeout = null
         if (stopEngine) {
             try {
                 tts?.stop()
@@ -476,6 +713,8 @@ object SpeakEngine {
 
     private fun onSpeakingEnded() {
         mainHandler.removeCallbacks(watchdog)
+        startTimeout?.let { mainHandler.removeCallbacks(it) }
+        startTimeout = null
         mainHandler.removeCallbacks(callPoll)
         stopShakeListener()
         stopVolumeObserver()
@@ -489,10 +728,14 @@ object SpeakEngine {
 
         override fun onSensorChanged(event: SensorEvent) {
             val ctx = appContext ?: return
-            if (current == null || !Prefs.shakeStop(ctx)) return
+            // Also while the engine rebuilds between utterances:
+            // shake still drops the queue.
+            if ((current == null && queue.isEmpty()) || !Prefs.shakeStop(ctx)) return
             // Grace period: picking the phone up as the utterance
             // starts must not stop it instantly.
-            if (SystemClock.elapsedRealtime() - utteranceStartedAt < SHAKE_GRACE_MS) {
+            if (current != null &&
+                SystemClock.elapsedRealtime() - utteranceStartedAt < SHAKE_GRACE_MS
+            ) {
                 accelLast = 0f
                 return
             }
@@ -534,7 +777,13 @@ object SpeakEngine {
         val observer = object : ContentObserver(mainHandler) {
             override fun onChange(selfChange: Boolean) {
                 val context = appContext ?: return
-                if (current == null || !Prefs.volumeStop(context)) return
+                // Also while rebuilding: a volume press drops the
+                // queue instead of letting it speak after.
+                if ((current == null && queue.isEmpty()) ||
+                    !Prefs.volumeStop(context)
+                ) {
+                    return
+                }
                 val currentVolume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
                 if (Logic.volumeChanged(baselineVolume, currentVolume)) {
                     // Record the new level before stopping, so the
@@ -566,6 +815,7 @@ object SpeakEngine {
     private const val MAX_QUEUE = 20
     private const val MAX_INIT_ATTEMPTS = 3
     private const val INIT_TIMEOUT_MS = 10_000L
+    private const val START_TIMEOUT_MS = 5_000L
     private const val INIT_RETRY_DELAY_MS = 1_000L
     private const val WATCHDOG_BASE_MS = 10_000L
     private const val WATCHDOG_PER_CHAR_MS = 600L
