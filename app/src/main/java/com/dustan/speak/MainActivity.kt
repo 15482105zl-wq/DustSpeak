@@ -1664,24 +1664,38 @@ private fun currentMuteReason(context: Context): String? {
 private fun openAutoStartSettings(context: Context) {
     // Vendor auto-start pages first (vivo/iQOO and friends), then the
     // generic app-details page where the same switches usually live.
+    // Carry our package name in every spelling vendors are known to read,
+    // plus a package: data URI: pages that honour it land straight on
+    // DustSpeak, pages that ignore it still open the list as before.
+    fun vendorIntent(pkg: String, cls: String): Intent =
+        Intent().setClassName(pkg, cls).apply {
+            data = Uri.parse("package:" + context.packageName)
+            putExtra("packageName", context.packageName)
+            putExtra("pkg_name", context.packageName)
+            putExtra("package_name", context.packageName)
+            putExtra("pkgname", context.packageName)
+            putExtra("app_package_name", context.packageName)
+            putExtra("package", context.packageName)
+            putExtra("pkg", context.packageName)
+        }
     val candidates = listOf(
-        Intent().setClassName(
+        vendorIntent(
             "com.vivo.permissionmanager",
             "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
         ),
-        Intent().setClassName(
+        vendorIntent(
             "com.iqoo.secure",
             "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
         ),
-        Intent().setClassName(
+        vendorIntent(
             "com.miui.securitycenter",
             "com.miui.permcenter.autostart.AutoStartManagementActivity"
         ),
-        Intent().setClassName(
+        vendorIntent(
             "com.coloros.safecenter",
             "com.coloros.safecenter.permission.startup.StartupAppListActivity"
         ),
-        Intent().setClassName(
+        vendorIntent(
             "com.huawei.systemmanager",
             "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
         ),
