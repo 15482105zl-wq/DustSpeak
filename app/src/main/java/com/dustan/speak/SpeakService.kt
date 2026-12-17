@@ -2,8 +2,10 @@ package com.dustan.speak
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -12,6 +14,7 @@ import android.os.PowerManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.Calendar
+import androidx.core.app.NotificationManagerCompat
 
 /**
  * Listens for notifications and speaks the ones from apps the user selected.
@@ -25,9 +28,16 @@ class SpeakService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         rebindAttempts = 0
+        isConnected = true
+    }
+
+    override fun onDestroy() {
+        isConnected = false
+        super.onDestroy()
     }
 
     override fun onListenerDisconnected() {
+        isConnected = false
         // The system or a vendor ROM dropped the binding. Ask for a
         // rebind instead of sitting silently "enabled" but deaf;
         // back off so a permanently revoked grant cannot loop.
@@ -71,12 +81,23 @@ class SpeakService : NotificationListenerService() {
             audio.ringerMode == AudioManager.RINGER_MODE_SILENT ||
                 audio.ringerMode == AudioManager.RINGER_MODE_VIBRATE
 
+        val notificationManager =
+            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val doNotDisturb = try {
+            notificationManager.currentInterruptionFilter >
+                NotificationManager.INTERRUPTION_FILTER_ALL
+        } catch (e: Exception) {
+            false
+        }
+        val mediaVolumeZero =
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+
         val ignoreWords = Logic.parseIgnoreWords(Prefs.ignoreWords(this))
         val hash = listOf(packageName, title, body).joinToString("|").hashCode()
         // Repeat = really spoken inside the window, or the identical
         // notification is already speaking / queued right now.
         val isRepeat = Logic.isRepeat(
-            hash, Prefs.spokenRecords(this), now, REPEAT_WINDOW_MS
+            hash, Prefs.spokenRecords(this), now, Logic.REPEAT_WINDOW_MS
         ) || SpeakEngine.isActiveHash(hash)
         val extras = notification.extras
         val hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
@@ -111,7 +132,10 @@ class SpeakService : NotificationListenerService() {
             isRepeat = isRepeat,
             hasContent = title.isNotBlank() || body.isNotBlank() ||
                 Prefs.readMode(this) == 1,
-            isProgressLike = isProgressLike
+            isProgressLike = isProgressLike,
+            groupHasChildren = groupHasChildren(sbn, notification),
+            mediaVolumeZero = mediaVolumeZero,
+            doNotDisturb = doNotDisturb
         )
 
         val reason = Logic.ignoreReason(input)
@@ -149,6 +173,31 @@ class SpeakService : NotificationListenerService() {
                 SpeakEngine.Outcome.FAILED ->
                     Prefs.updateHistoryResult(appContext, historyId, "没念成：语音引擎出错")
             }
+        }
+    }
+
+    /**
+     * True when this group summary has single child notifications
+     * alongside it. The children carry the real content, so the
+     * summary would only repeat them.
+     */
+    private fun groupHasChildren(
+        sbn: StatusBarNotification,
+        notification: Notification
+    ): Boolean {
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0) {
+            return false
+        }
+        return try {
+            activeNotifications?.any { other ->
+                other.key != sbn.key &&
+                    other.packageName == sbn.packageName &&
+                    other.groupKey == sbn.groupKey &&
+                    (other.notification.flags and
+                        Notification.FLAG_GROUP_SUMMARY) == 0
+            } ?: false
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -216,8 +265,71 @@ class SpeakService : NotificationListenerService() {
     }
 
     companion object {
-        private const val REPEAT_WINDOW_MS = 5 * 60 * 1000L
         private const val MAX_REBIND_ATTEMPTS = 5
         private const val REBIND_BASE_DELAY_MS = 2_000L
+
+        /** Whether the system currently has this listener bound. */
+        @Volatile
+        var isConnected: Boolean = false
+            private set
+
+        private val recoveryHandler = Handler(Looper.getMainLooper())
+        @Volatile
+        private var recoveryPending = false
+
+        /**
+         * Called every time the app is opened or returned to. Access
+         * can be granted while the binding is dead (vendor ROMs kill
+         * it), leaving the home screen looking normal but deaf.
+         * First ask for a rebind; if still disconnected shortly
+         * after, toggle the service component off and on, which
+         * forces the system to bind it again.
+         */
+        fun ensureListenerConnected(context: Context) {
+            val appContext = context.applicationContext
+            val granted = NotificationManagerCompat
+                .getEnabledListenerPackages(appContext)
+                .contains(appContext.packageName)
+            when (Logic.listenerRecovery(granted, isConnected, false)) {
+                Logic.ListenerRecovery.NONE -> return
+                Logic.ListenerRecovery.TOGGLE_COMPONENT -> Unit
+                Logic.ListenerRecovery.REBIND -> Unit
+            }
+            if (recoveryPending) return
+            recoveryPending = true
+            val component = ComponentName(appContext, SpeakService::class.java)
+            try {
+                requestRebind(component)
+            } catch (e: Exception) {
+                // Fall through to the component toggle below.
+            }
+            recoveryHandler.postDelayed({
+                recoveryPending = false
+                val stillGranted = NotificationManagerCompat
+                    .getEnabledListenerPackages(appContext)
+                    .contains(appContext.packageName)
+                if (Logic.listenerRecovery(
+                        stillGranted, isConnected, rebindAlreadyTried = true
+                    ) == Logic.ListenerRecovery.TOGGLE_COMPONENT
+                ) {
+                    try {
+                        val pm = appContext.packageManager
+                        pm.setComponentEnabledSetting(
+                            component,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP
+                        )
+                        pm.setComponentEnabledSetting(
+                            component,
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP
+                        )
+                    } catch (e: Exception) {
+                        // Nothing more we can do from here; the guide
+                        // dialog remains the manual way back.
+                    }
+                }
+            }, REBIND_BASE_DELAY_MS)
+        }
     }
 }

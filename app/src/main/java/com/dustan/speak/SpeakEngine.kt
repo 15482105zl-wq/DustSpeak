@@ -32,7 +32,8 @@ import kotlin.math.sqrt
  *   any change stops the current utterance. The key press itself is never
  *   intercepted. Known limit: at maximum or minimum volume a press does not
  *   change the volume, so nothing is detected.
- * - Phone calls: speaking stops when the audio mode enters a call.
+ * - Phone calls and ringing: speaking stops when the audio mode
+ *   enters a call or starts ringing (MODE_RINGTONE).
  *   The mode is polled while speaking, so this works on every Android
  *   version DustSpeak supports, not only Android 12+.
  *
@@ -179,8 +180,7 @@ object SpeakEngine {
 
     fun isInCall(context: Context): Boolean {
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return manager.mode == AudioManager.MODE_IN_CALL ||
-            manager.mode == AudioManager.MODE_IN_COMMUNICATION
+        return Logic.isCallAudioMode(manager.mode)
     }
 
     // ---- Engine lifecycle ----
@@ -409,6 +409,12 @@ object SpeakEngine {
         if (Prefs.shakeStop(ctx)) startShakeListener(ctx) else stopShakeListener()
         if (Prefs.volumeStop(ctx)) {
             startVolumeObserver(ctx, manager)
+            // Re-baseline at the start of every utterance (and on
+            // refresh): the press that stopped the previous item
+            // changed the volume, and that new level is the normal
+            // one for the queued item behind it. Without this, the
+            // next observer callback would stop the queued item too.
+            baselineVolume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
         } else {
             stopVolumeObserver()
         }
@@ -487,7 +493,11 @@ object SpeakEngine {
                 val context = appContext ?: return
                 if (current == null || !Prefs.volumeStop(context)) return
                 val currentVolume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                if (baselineVolume >= 0 && currentVolume != baselineVolume) {
+                if (Logic.volumeChanged(baselineVolume, currentVolume)) {
+                    // Record the new level before stopping, so the
+                    // queued next item is not stopped by this same
+                    // press when its own callbacks arrive.
+                    baselineVolume = currentVolume
                     stopCurrent()
                 }
             }

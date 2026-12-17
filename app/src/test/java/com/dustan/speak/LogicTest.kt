@@ -10,9 +10,11 @@ class LogicTest {
 
     @Test
     fun shakeThresholdKeepsOriginalMapping() {
-        // Original default sensitivity 70 -> threshold 30.
-        assertEquals(30, Logic.shakeThresholdForSensitivity(70))
-        assertEquals(30, Logic.shakeThresholdForLevel(1))
+        // Middle setting is sensitivity 80 -> threshold 20, so one
+        // deliberate shake stops; low/high unchanged.
+        assertEquals(80, Logic.shakeSensitivityForLevel(1))
+        assertEquals(20, Logic.shakeThresholdForSensitivity(80))
+        assertEquals(20, Logic.shakeThresholdForLevel(1))
         assertEquals(60, Logic.shakeThresholdForLevel(0))
         assertEquals(15, Logic.shakeThresholdForLevel(2))
     }
@@ -37,9 +39,23 @@ class LogicTest {
             "微信，张三发来消息",
             Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 1, maxLength = 0)
         )
+        // Limit counts message content only: 6 chars of body,
+        // app name and sender are extra.
         assertEquals(
-            "微信。张三。晚…",
-            Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 0, maxLength = 8)
+            "微信。张三。晚上一起吃…",
+            Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 0, maxLength = 6)
+        )
+        assertEquals(
+            "很长的应用名字。很长很长的发送人名字。晚上…",
+            Logic.composeSpeech(
+                "很长的应用名字", "很长很长的发送人名字",
+                "晚上一起吃饭吗", mode = 0, maxLength = 3
+            )
+        )
+        // No body: the title is the content and gets truncated.
+        assertEquals(
+            "微信。晚上一起…",
+            Logic.composeSpeech("微信", "晚上一起吃饭吗", "", mode = 0, maxLength = 5)
         )
     }
 
@@ -93,6 +109,75 @@ class LogicTest {
         // Outside the window it may be spoken again.
         assertFalse(
             Logic.isRepeat(111, listOf(111 to now - 6 * 60_000L), now, 5 * 60_000L)
+        )
+    }
+
+    @Test
+    fun repeatWindowIsThirtySeconds() {
+        assertEquals(30_000L, Logic.REPEAT_WINDOW_MS)
+        val now = 1_000_000L
+        assertTrue(
+            Logic.isRepeat(111, listOf(111 to now - 29_000L), now, Logic.REPEAT_WINDOW_MS)
+        )
+        assertFalse(
+            Logic.isRepeat(111, listOf(111 to now - 31_000L), now, Logic.REPEAT_WINDOW_MS)
+        )
+    }
+
+    @Test
+    fun volumeBaselineChangeDetection() {
+        assertFalse(Logic.volumeChanged(5, 5))
+        assertTrue(Logic.volumeChanged(5, 6))
+        assertTrue(Logic.volumeChanged(5, 4))
+        assertFalse(Logic.volumeChanged(-1, 5))
+    }
+
+    @Test
+    fun ringingCountsAsCall() {
+        assertTrue(Logic.isCallAudioMode(Logic.AUDIO_MODE_RINGTONE))
+        assertTrue(Logic.isCallAudioMode(Logic.AUDIO_MODE_IN_CALL))
+        assertTrue(Logic.isCallAudioMode(Logic.AUDIO_MODE_IN_COMMUNICATION))
+        assertFalse(Logic.isCallAudioMode(0)) // MODE_NORMAL
+    }
+
+    @Test
+    fun listenerRecoveryDecision() {
+        assertEquals(
+            Logic.ListenerRecovery.NONE,
+            Logic.listenerRecovery(accessGranted = false, connected = false, rebindAlreadyTried = false)
+        )
+        assertEquals(
+            Logic.ListenerRecovery.NONE,
+            Logic.listenerRecovery(accessGranted = true, connected = true, rebindAlreadyTried = false)
+        )
+        assertEquals(
+            Logic.ListenerRecovery.REBIND,
+            Logic.listenerRecovery(accessGranted = true, connected = false, rebindAlreadyTried = false)
+        )
+        assertEquals(
+            Logic.ListenerRecovery.TOGGLE_COMPONENT,
+            Logic.listenerRecovery(accessGranted = true, connected = false, rebindAlreadyTried = true)
+        )
+    }
+
+    @Test
+    fun groupSummarySkippedOnlyWithChildrenOrSetting() {
+        // Children present: summary always skipped, setting or not.
+        assertTrue(Logic.shouldSkipGroupSummary(true, skipSetting = false, hasChildInGroup = true))
+        assertTrue(Logic.shouldSkipGroupSummary(true, skipSetting = true, hasChildInGroup = true))
+        // Lone summary follows the setting.
+        assertFalse(Logic.shouldSkipGroupSummary(true, skipSetting = false, hasChildInGroup = false))
+        assertTrue(Logic.shouldSkipGroupSummary(true, skipSetting = true, hasChildInGroup = false))
+        // Children themselves are never skipped by this rule.
+        assertFalse(Logic.shouldSkipGroupSummary(false, skipSetting = true, hasChildInGroup = true))
+        assertEquals(
+            "合并通知，已跳过",
+            Logic.ignoreReason(
+                baseInput().copy(isGroupSummary = true, groupHasChildren = true)
+            )
+        )
+        assertNull(
+            Logic.ignoreReason(baseInput().copy(isGroupSummary = true))
         )
     }
 
@@ -169,6 +254,14 @@ class LogicTest {
         assertEquals(
             "重复的通知",
             Logic.ignoreReason(baseInput().copy(isRepeat = true))
+        )
+        assertEquals(
+            "媒体音量是 0",
+            Logic.ignoreReason(baseInput().copy(mediaVolumeZero = true))
+        )
+        assertEquals(
+            "勿扰模式",
+            Logic.ignoreReason(baseInput().copy(doNotDisturb = true))
         )
         // Group summaries are spoken unless the user turns the skip on.
         assertNull(Logic.ignoreReason(baseInput().copy(isGroupSummary = true)))

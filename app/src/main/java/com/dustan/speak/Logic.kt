@@ -8,8 +8,9 @@ package com.dustan.speak
  */
 object Logic {
 
-    /** Shake sensitivity mapping kept from DustSkip / Voice Notify:
-     *  sensitivity 70 (the middle setting) gives a jerk threshold of 30. */
+    /** Shake sensitivity mapping kept from DustSkip / Voice Notify.
+     *  DustSpeak's middle setting is sensitivity 80 (threshold 20):
+     *  one deliberate shake stops speech, low/high are unchanged. */
     fun shakeThresholdForSensitivity(sensitivity: Int): Int =
         (100 - sensitivity).coerceIn(15, 100)
 
@@ -17,11 +18,56 @@ object Logic {
     fun shakeSensitivityForLevel(level: Int): Int = when (level) {
         0 -> 40   // low: threshold 60, hard to trigger by accident
         2 -> 85   // high: threshold 15
-        else -> 70 // medium: threshold 30, the original default
+        else -> 80 // medium: threshold 20, one shake stops
     }
 
     fun shakeThresholdForLevel(level: Int): Int =
         shakeThresholdForSensitivity(shakeSensitivityForLevel(level))
+
+    /** Repeat window: identical notifications re-spoken after 30s. */
+    const val REPEAT_WINDOW_MS = 30_000L
+
+    /** Volume-stop trigger: any change from the latest baseline. */
+    fun volumeChanged(baseline: Int, current: Int): Boolean =
+        baseline >= 0 && current != baseline
+
+    // AudioManager mode values, mirrored as ints so this stays pure.
+    const val AUDIO_MODE_RINGTONE = 1
+    const val AUDIO_MODE_IN_CALL = 2
+    const val AUDIO_MODE_IN_COMMUNICATION = 3
+
+    /** Ringing counts as a call: stay quiet and stop current speech. */
+    fun isCallAudioMode(mode: Int): Boolean =
+        mode == AUDIO_MODE_RINGTONE || mode == AUDIO_MODE_IN_CALL ||
+            mode == AUDIO_MODE_IN_COMMUNICATION
+
+    enum class ListenerRecovery { NONE, REBIND, TOGGLE_COMPONENT }
+
+    /**
+     * On returning to the app with access granted but the listener
+     * disconnected: first ask for a rebind; if that already failed,
+     * toggle the service component off and on.
+     */
+    fun listenerRecovery(
+        accessGranted: Boolean,
+        connected: Boolean,
+        rebindAlreadyTried: Boolean
+    ): ListenerRecovery = when {
+        !accessGranted || connected -> ListenerRecovery.NONE
+        rebindAlreadyTried -> ListenerRecovery.TOGGLE_COMPONENT
+        else -> ListenerRecovery.REBIND
+    }
+
+    /**
+     * A group summary duplicates its children. Skip it when a child
+     * is present (whatever the setting), or when the user turned on
+     * "合并通知不念". A lone summary follows the setting as before.
+     */
+    fun shouldSkipGroupSummary(
+        isGroupSummary: Boolean,
+        skipSetting: Boolean,
+        hasChildInGroup: Boolean
+    ): Boolean = isGroupSummary && (hasChildInGroup || skipSetting)
 
     /** True when [minuteOfDay] falls inside the quiet window, which may wrap
      *  past midnight (for example 22:00 to 07:00). */
@@ -109,7 +155,8 @@ object Logic {
     /**
      * Compose the sentence to speak.
      * @param mode 0 = full content, 1 = only who sent it
-     * @param maxLength 0 = no limit, otherwise speak only the beginning
+     * @param maxLength 0 = no limit, otherwise cap the message content
+     *  (app name and sender do not count toward the limit)
      */
     fun composeSpeech(
         appLabel: String,
@@ -120,19 +167,26 @@ object Logic {
     ): String {
         val cleanTitle = title.trim()
         val cleanBody = body.trim()
-        val text = if (mode == 1) {
-            if (cleanTitle.isNotEmpty()) {
+        if (mode == 1) {
+            return if (cleanTitle.isNotEmpty()) {
                 "$appLabel，${cleanTitle}发来消息"
             } else {
                 "$appLabel 发来通知"
             }
-        } else {
-            val parts = mutableListOf(appLabel)
-            if (cleanTitle.isNotEmpty()) parts += cleanTitle
-            if (cleanBody.isNotEmpty() && cleanBody != cleanTitle) parts += cleanBody
-            parts.joinToString("。")
         }
-        return truncateSpeech(text, maxLength)
+        // The length limit counts message content only, never the
+        // app name or the sender. With no body, the title itself is
+        // the content, so it is the part that gets truncated.
+        val parts = mutableListOf(appLabel)
+        when {
+            cleanBody.isNotEmpty() && cleanBody != cleanTitle -> {
+                if (cleanTitle.isNotEmpty()) parts += cleanTitle
+                parts += truncateSpeech(cleanBody, maxLength)
+            }
+            cleanBody.isNotEmpty() -> parts += truncateSpeech(cleanBody, maxLength)
+            cleanTitle.isNotEmpty() -> parts += truncateSpeech(cleanTitle, maxLength)
+        }
+        return parts.joinToString("。")
     }
 
     /**
@@ -179,7 +233,10 @@ object Logic {
         val dedupeEnabled: Boolean,
         val isRepeat: Boolean,
         val hasContent: Boolean,
-        val isProgressLike: Boolean = false
+        val isProgressLike: Boolean = false,
+        val groupHasChildren: Boolean = false,
+        val mediaVolumeZero: Boolean = false,
+        val doNotDisturb: Boolean = false
     )
 
     /** Returns null when the notification should be spoken, otherwise the
@@ -187,8 +244,12 @@ object Logic {
     fun ignoreReason(input: Input): String? = when {
         !input.masterEnabled -> "总开关已暂停"
         !input.appSelected -> "不是勾选的应用"
-        input.skipGroupSummary && input.isGroupSummary -> "合并通知，已跳过"
+        shouldSkipGroupSummary(
+            input.isGroupSummary, input.skipGroupSummary, input.groupHasChildren
+        ) -> "合并通知，已跳过"
         input.quietEnabled && input.inQuietWindow -> "夜里不打扰时段"
+        input.doNotDisturb -> "勿扰模式"
+        input.mediaVolumeZero -> "媒体音量是 0"
         !input.screenOnSpeak && input.screenInteractiveAndUnlocked -> "亮屏时不念"
         input.silentNoSpeak && input.ringerSilentOrVibrate -> "手机静音或震动"
         input.inCall -> "通话中"

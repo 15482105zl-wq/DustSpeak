@@ -3,6 +3,7 @@ package com.dustan.speak
 import android.content.Context
 import android.content.Intent
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.pm.ApplicationInfo
 import android.media.AudioManager
 import android.os.PowerManager
@@ -70,7 +71,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
@@ -119,7 +119,7 @@ private enum class Celebrate { STEP1_DONE, PERMISSION_NEEDS_APPS, ALL_DONE }
 /** Which in-app update card is showing, if any. */
 private enum class UpdatePhase {
     PROMPT, CHECKING, DOWNLOADING, DOWNLOAD_FAILED,
-    NEED_INSTALL_PERMISSION, MESSAGE
+    NEED_INSTALL_PERMISSION, MESSAGE, MESSAGE_FAILED
 }
 
 private const val ONE_DAY_MILLIS = 24L * 60 * 60 * 1000
@@ -264,7 +264,7 @@ private fun DustSpeakApp() {
                 }
                 UpdateChecker.CheckResult.Failed -> {
                     updateMessage = "没查到，检查一下网络"
-                    updatePhase = UpdatePhase.MESSAGE
+                    updatePhase = UpdatePhase.MESSAGE_FAILED
                 }
             }
         }
@@ -307,6 +307,11 @@ private fun DustSpeakApp() {
     DisposableEffect(Unit) {
         val activity = context as? ComponentActivity
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // Access granted but binding dead looks normal and
+                // stays deaf; check on every open / return.
+                SpeakService.ensureListenerConnected(context)
+            }
             if (event == Lifecycle.Event.ON_RESUME &&
                 updatePhase == UpdatePhase.NEED_INSTALL_PERMISSION &&
                 UpdateChecker.canInstall(context)
@@ -549,6 +554,10 @@ private fun DustSpeakApp() {
             onOpenInstallPermission = {
                 UpdateChecker.openInstallPermissionSettings(context)
             },
+            onOpenOfficialWebsite = {
+                updatePhase = null
+                openOfficialWebsite(context)
+            },
             onDismiss = { updatePhase = null }
         )
     }
@@ -653,14 +662,12 @@ private fun HomeScreen(
     // between. Elastic spacers absorb the difference between phones:
     // tall screens stretch the gaps, short screens squeeze gaps first
     // and only then shrink the circle a little. Text sizes stay fixed.
-    // Very large system fonts fall back to scrolling so nothing clips.
-    val fontScale = LocalDensity.current.fontScale
+    // The middle column always may scroll: on a normal phone the
+    // calculated gaps fill exactly one screen and nothing moves,
+    // while a small screen, landscape or large fonts scroll instead
+    // of clipping, so "试听一条" is always reachable.
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screenH = maxHeight
-        // Landscape, very short screens and enlarged fonts scroll
-        // instead of clipping; normal portrait stays one screen.
-        val scrollFallback = fontScale >= 1.05f || screenH < 640.dp ||
-            maxWidth > maxHeight
         val rowHeight = when {
             screenH >= 860.dp -> 78
             screenH >= 800.dp -> 74
@@ -681,6 +688,15 @@ private fun HomeScreen(
         val circleSize = minOf(circleByWidth, screenH - fixedHeight)
             .coerceAtLeast(96.dp)
         val innerCircle = circleSize * 0.84f
+        // Elastic gaps as fixed heights (weights cannot live inside
+        // a scrolling column): tall screens stretch them to fill one
+        // screen, short screens keep a minimum and scroll the rest.
+        val totalGap = (screenH - fixedHeight - circleSize)
+            .coerceAtLeast(84.dp)
+        val gapTop = totalGap * 1.15f / 3f
+        val gapMiddle = totalGap * 0.85f / 3f
+        val gapBeforeTest = totalGap * 0.55f / 3f
+        val gapBottom = totalGap * 0.45f / 3f
 
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(title = "DustSpeak", onBack = null, titleSize = 22) {
@@ -695,15 +711,11 @@ private fun HomeScreen(
 
             Column(
                 modifier = Modifier.weight(1f)
-                    .then(
-                        if (scrollFallback) Modifier.verticalScroll(rememberScrollState())
-                        else Modifier
-                    )
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (scrollFallback) Spacer(Modifier.height(20.dp))
-                else Spacer(Modifier.weight(1.15f))
+                Spacer(Modifier.height(gapTop))
                 // Without notification access nothing can be read, so
                 // the home screen must not look switched-on and normal:
                 // grey "未开启" circle, switches greyed out below.
@@ -753,8 +765,7 @@ private fun HomeScreen(
                     color = Muted,
                     fontSize = 14.sp
                 )
-                if (scrollFallback) Spacer(Modifier.height(26.dp))
-                else Spacer(Modifier.weight(0.85f))
+                Spacer(Modifier.height(gapMiddle))
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     NavRow(
@@ -791,8 +802,7 @@ private fun HomeScreen(
                     )
                 }
 
-                if (scrollFallback) Spacer(Modifier.height(18.dp))
-                else Spacer(Modifier.weight(0.55f))
+                Spacer(Modifier.height(gapBeforeTest))
                 Box(
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                         .clip(RoundedCornerShape(8.dp))
@@ -802,8 +812,7 @@ private fun HomeScreen(
                 ) {
                     Text("试听一条", color = Ink, fontSize = 16.sp)
                 }
-                if (scrollFallback) Spacer(Modifier.height(20.dp))
-                else Spacer(Modifier.weight(0.45f))
+                Spacer(Modifier.height(gapBottom))
             }
 
         if (permissionGranted) {
@@ -950,7 +959,7 @@ private fun PermissionGuideDialog(
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "右上角没有「解除设置限制」，说明已经解除了，直接做第二步。",
+                    "右上角暂时没有这个选项，就先做第二步；系统提示受限后，再回来做第一步。",
                     color = Muted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -1187,6 +1196,7 @@ private fun UpdateDialog(
     onCancelDownload: () -> Unit,
     onRetryDownload: () -> Unit,
     onOpenInstallPermission: () -> Unit,
+    onOpenOfficialWebsite: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Box(
@@ -1305,7 +1315,7 @@ private fun UpdateDialog(
                             lineHeight = 22.sp
                         )
                     }
-                    UpdatePhase.MESSAGE -> {
+                    UpdatePhase.MESSAGE, UpdatePhase.MESSAGE_FAILED -> {
                         Text(
                             message,
                             color = Ink,
@@ -1336,6 +1346,8 @@ private fun UpdateDialog(
                 }
                 UpdatePhase.DOWNLOAD_FAILED -> {
                     UpdatePrimaryButton("重新下载", onRetryDownload)
+                    Spacer(Modifier.height(12.dp))
+                    UpdateSecondaryButton("去官方网站下载", onOpenOfficialWebsite)
                     Text(
                         "取消",
                         color = Muted,
@@ -1357,6 +1369,18 @@ private fun UpdateDialog(
                 UpdatePhase.MESSAGE -> {
                     UpdatePrimaryButton("知道了", onDismiss)
                     Spacer(Modifier.height(6.dp))
+                }
+                UpdatePhase.MESSAGE_FAILED -> {
+                    // GitHub is often unreachable domestically; the
+                    // official website is the fallback download path.
+                    UpdatePrimaryButton("去官方网站下载", onOpenOfficialWebsite)
+                    Text(
+                        "知道了",
+                        color = Muted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable { onDismiss() }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
                 }
             }
         }
@@ -1445,7 +1469,21 @@ private fun currentMuteReason(context: Context): String? {
     ) {
         return "夜里不打扰中，${formatMinute(Prefs.quietEnd(context))} 后恢复"
     }
+    val notificationManager =
+        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val doNotDisturb = try {
+        notificationManager.currentInterruptionFilter >
+            NotificationManager.INTERRUPTION_FILTER_ALL
+    } catch (e: Exception) {
+        false
+    }
+    if (doNotDisturb) {
+        return "勿扰模式中，关闭后继续念"
+    }
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+        return "媒体音量是 0，调大后才能听见"
+    }
     if (Prefs.silentNoSpeak(context) &&
         (audio.ringerMode == AudioManager.RINGER_MODE_SILENT ||
             audio.ringerMode == AudioManager.RINGER_MODE_VIBRATE)
@@ -2360,7 +2398,7 @@ private fun TutorialScreen(
                 body = "点下面这个按钮，会打开 DustSpeak 的应用信息页。" +
                     "看页面右上角，点「更多」（有的手机是三个点），" +
                     "再点「解除设置限制」。\n" +
-                    "右上角没有这个选项，说明已经解除了，直接看第 2 步。",
+                    "右上角暂时没有这个选项，就先做第二步；系统提示受限后，再回来做第一步。",
                 buttonText = "去应用信息解除限制",
                 onButton = { openAppDetailsSettings(context) }
             )
@@ -2408,7 +2446,8 @@ private fun TutorialScreen(
                 body = "三个办法，哪个顺手用哪个：\n" +
                     "一、点首页中间那个大圆圈。\n" +
                     "二、拿起手机晃一下。\n" +
-                    "三、按一下音量键（音量加、音量减都行）。\n" +
+                    "三、按一下音量键（音量加、音量减都行）。" +
+                    "音量已到最大或最小时，按键停不了，可以晃一下。\n" +
                     "停的只是正在念的这一条，后面再来消息还会接着念。",
                 buttonText = null,
                 onButton = null
