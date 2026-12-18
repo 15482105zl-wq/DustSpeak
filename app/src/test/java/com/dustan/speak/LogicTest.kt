@@ -527,6 +527,59 @@ class LogicTest {
     }
 
     @Test
+    fun homeStatusLineSelection() {
+        // Permission off: amber reopen-guide line, reason or not.
+        assertEquals(
+            Logic.HomeStatusLine.PERMISSION_OFF,
+            Logic.homeStatusLine(false, null)
+        )
+        assertEquals(
+            Logic.HomeStatusLine.PERMISSION_OFF,
+            Logic.homeStatusLine(false, "手机静音或震动")
+        )
+        // Permission on with a mute reason: the reason wins.
+        assertEquals(
+            Logic.HomeStatusLine.MUTE_REASON,
+            Logic.homeStatusLine(true, "媒体音量是 0，调大后才能听见")
+        )
+        // Permission on, nothing blocking: keep-alive hint.
+        assertEquals(
+            Logic.HomeStatusLine.KEEP_ALIVE_HINT,
+            Logic.homeStatusLine(true, null)
+        )
+        assertEquals(
+            Logic.HomeStatusLine.KEEP_ALIVE_HINT,
+            Logic.homeStatusLine(true, "")
+        )
+    }
+
+    @Test
+    fun keepAliveAutoShowOnlyOnceAfterFirstCompletion() {
+        fun auto(
+            shown: Boolean = false,
+            pending: Boolean = true,
+            home: Boolean = true,
+            celebrate: Boolean = false,
+            keepAlive: Boolean = false,
+            update: Boolean = false
+        ) = Logic.shouldAutoShowKeepAlive(
+            shown, pending, home, celebrate, keepAlive, update
+        )
+        // Queued by the first completed guide, card closed: pop.
+        assertTrue(auto())
+        // Already popped once: never again, even if still pending.
+        assertFalse(auto(shown = true))
+        // Existing user (setup finished long ago, nothing queued).
+        assertFalse(auto(pending = false))
+        // Not stacked over the all-done card, the guide or an update.
+        assertFalse(auto(celebrate = true))
+        assertFalse(auto(keepAlive = true))
+        assertFalse(auto(update = true))
+        // Only on the home screen.
+        assertFalse(auto(home = false))
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

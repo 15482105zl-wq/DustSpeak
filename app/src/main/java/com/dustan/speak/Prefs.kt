@@ -93,6 +93,22 @@ object Prefs {
     fun setAllDoneCelebrated(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean("all_done_celebrated", value).commit()
 
+    // Keep-alive guide auto-pop: queued when the permission guide is
+    // first completed, shown once when the all-done card closes, then
+    // marked shown forever. Existing users who finished setup before
+    // this existed have neither flag, so nothing auto-pops for them.
+    fun keepAliveAutoShown(context: Context): Boolean =
+        prefs(context).getBoolean("keepalive_auto_shown", false)
+
+    fun setKeepAliveAutoShown(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("keepalive_auto_shown", value).commit()
+
+    fun keepAliveAutoPending(context: Context): Boolean =
+        prefs(context).getBoolean("keepalive_auto_pending", false)
+
+    fun setKeepAliveAutoPending(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("keepalive_auto_pending", value).commit()
+
     // In-app update: automatic check at most once a day, "稍后提示"
     // snoozes the prompt for a day, "不再提示" skips that one version
     // only (the next newer version prompts again).

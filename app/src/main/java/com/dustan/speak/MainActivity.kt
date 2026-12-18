@@ -309,6 +309,30 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
     // of waiting until everything is done.
     var celebrate by remember { mutableStateOf<Celebrate?>(null) }
     var pendingAllDone by remember { mutableStateOf(false) }
+    // Keep-alive guide dialog, reachable from the home bottom line,
+    // the all-done card and (as before) settings.
+    var showKeepAlive by remember { mutableStateOf(false) }
+
+    // First completed permission guide: queue the one-time keep-alive
+    // auto-pop. It fires when the all-done card closes (see the
+    // effect below), never stacked on top of the card.
+    fun showAllDone() {
+        Prefs.setAllDoneCelebrated(context, true)
+        pendingAllDone = false
+        if (!Prefs.keepAliveAutoShown(context)) {
+            Prefs.setKeepAliveAutoPending(context, true)
+        }
+        celebrate = Celebrate.ALL_DONE
+    }
+
+    // Tapping "再去开保活" on the all-done card counts as that one
+    // auto-pop: mark it shown so it does not pop again on close.
+    fun openKeepAliveFromAllDone() {
+        celebrate = null
+        Prefs.setKeepAliveAutoShown(context, true)
+        Prefs.setKeepAliveAutoPending(context, false)
+        showKeepAlive = true
+    }
     var prevSelectedCount by remember { mutableStateOf(Prefs.selectedApps(context).size) }
     // Set when the user taps guide button 1 (app info page); the
     // restricted-settings state has no public API to read, so step 1
@@ -434,10 +458,13 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
 
     // Do not stack the update card over the permission guide or a
     // celebration card; hold it until the home screen is clear.
-    LaunchedEffect(pendingUpdate, permissionGranted, celebrate, updatePhase) {
+    LaunchedEffect(
+        pendingUpdate, permissionGranted, celebrate, updatePhase, showKeepAlive
+    ) {
         val info = pendingUpdate
         if (info != null && permissionGranted && celebrate == null &&
-            updatePhase == null
+            updatePhase == null && !showKeepAlive &&
+            !Prefs.keepAliveAutoPending(context)
         ) {
             updateInfo = info
             downloadedFile = null
@@ -483,16 +510,13 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
                         sawPauseAfterStep1 = false
                         Prefs.setAwaitingStep1Since(context, 0L)
                         if (awayMillis in 2_000L..30 * 60_000L) {
-                        celebrate = if (hasNotificationAccess(context)) {
+                        if (hasNotificationAccess(context)) {
                             // Permission already on: skip straight to
                             // the permission-complete card.
                             val count = Prefs.selectedApps(context).size
-                            if (count > 0) {
-                                Prefs.setAllDoneCelebrated(context, true)
-                                pendingAllDone = false
-                                Celebrate.ALL_DONE
-                            } else Celebrate.PERMISSION_NEEDS_APPS
-                        } else Celebrate.STEP1_DONE
+                            if (count > 0) showAllDone()
+                            else celebrate = Celebrate.PERMISSION_NEEDS_APPS
+                        } else celebrate = Celebrate.STEP1_DONE
                         }
                     }
                 }
@@ -537,9 +561,7 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
                 !stored && perm -> {
                     Prefs.setLastKnownPermission(context, true)
                     if (count > 0) {
-                        Prefs.setAllDoneCelebrated(context, true)
-                        pendingAllDone = false
-                        celebrate = Celebrate.ALL_DONE
+                        showAllDone()
                     } else {
                         celebrate = Celebrate.PERMISSION_NEEDS_APPS
                     }
@@ -560,9 +582,7 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
             // showing and the user ticks an app behind it, that same
             // card becomes the all-done card. No second card follows.
             if (celebrate == Celebrate.PERMISSION_NEEDS_APPS && count >= 1) {
-                celebrate = Celebrate.ALL_DONE
-                pendingAllDone = false
-                Prefs.setAllDoneCelebrated(context, true)
+                showAllDone()
             }
             prevSelectedCount = count
             selectedCount = count
@@ -575,9 +595,28 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
         if (screen == Screen.HOME && pendingAllDone && permissionGranted &&
             celebrate == null
         ) {
-            celebrate = Celebrate.ALL_DONE
-            pendingAllDone = false
-            Prefs.setAllDoneCelebrated(context, true)
+            showAllDone()
+        }
+    }
+
+    // One-time keep-alive auto-pop, right after the first completed
+    // permission guide: queued by showAllDone(), fired as soon as the
+    // all-done card is closed (or on the next home visit if the app
+    // was killed with the card up). Marked shown the moment it pops,
+    // so it can never pop twice.
+    LaunchedEffect(screen, celebrate, showKeepAlive, updatePhase) {
+        if (Logic.shouldAutoShowKeepAlive(
+                autoShown = Prefs.keepAliveAutoShown(context),
+                autoPending = Prefs.keepAliveAutoPending(context),
+                onHome = screen == Screen.HOME,
+                celebrateShowing = celebrate != null,
+                keepAliveShowing = showKeepAlive,
+                updateShowing = updatePhase != null
+            )
+        ) {
+            Prefs.setKeepAliveAutoShown(context, true)
+            Prefs.setKeepAliveAutoPending(context, false)
+            showKeepAlive = true
         }
     }
 
@@ -647,6 +686,8 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
             onOpenSettings = { screen = Screen.SETTINGS },
             celebrate = celebrate,
             onCelebrateDismiss = { celebrate = null },
+            onOpenKeepAlive = { showKeepAlive = true },
+            onAllDoneKeepAlive = { openKeepAliveFromAllDone() },
             onWentToAppDetails = {
                 val now = System.currentTimeMillis()
                 step1Since = now
@@ -674,6 +715,10 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
 
         Screen.HISTORY -> HistoryScreen(onBack = { screen = Screen.SETTINGS })
         Screen.ABOUT -> AboutScreen(onBack = { screen = Screen.SETTINGS })
+    }
+
+    if (showKeepAlive) {
+        KeepAliveDialog(onDismiss = { showKeepAlive = false })
     }
 
     // Update card over whichever screen is showing, so a download
@@ -805,6 +850,8 @@ private fun HomeScreen(
     onOpenSettings: () -> Unit,
     celebrate: Celebrate?,
     onCelebrateDismiss: () -> Unit,
+    onOpenKeepAlive: () -> Unit,
+    onAllDoneKeepAlive: () -> Unit,
     onWentToAppDetails: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1024,15 +1071,39 @@ private fun HomeScreen(
                     }
                 }
 
-                if (permissionGranted) {
+                if (Logic.homeStatusLine(permissionGranted, muteReason) ==
+                    Logic.HomeStatusLine.MUTE_REASON
+                ) {
+                    // A current "why it is not speaking" reason always
+                    // wins over the keep-alive hint.
                     Text(
-                        muteReason ?: "通知读取权限：已开启",
+                        muteReason ?: "",
                         color = Faint,
                         fontSize = (12 * ff).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
+                            .padding(
+                                horizontal = m.horizontalPadDp.dp,
+                                vertical = (12 * s).dp
+                            )
+                    )
+                } else if (permissionGranted) {
+                    // Permission on and nothing blocking speech: point
+                    // at the keep-alive guide. Same one line, same
+                    // height as before, so the one-screen layout and
+                    // its metrics are untouched; the whole line is
+                    // the tap target.
+                    Text(
+                        "通知读取权限：已开启 · 手机老不念？去保活引导 ›",
+                        color = Faint,
+                        fontSize = (12 * ff).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { onOpenKeepAlive() }
                             .padding(
                                 horizontal = m.horizontalPadDp.dp,
                                 vertical = (12 * s).dp
@@ -1097,7 +1168,8 @@ private fun HomeScreen(
                 kind = Celebrate.ALL_DONE,
                 maxCardHeight = screenH - 80.dp,
                 onPrimary = { onCelebrateDismiss() },
-                onDismiss = { onCelebrateDismiss() }
+                onDismiss = { onCelebrateDismiss() },
+                onKeepAlive = onAllDoneKeepAlive
             )
             null -> Unit
         }
@@ -1272,7 +1344,8 @@ private fun CelebrateDialog(
     kind: Celebrate,
     maxCardHeight: androidx.compose.ui.unit.Dp,
     onPrimary: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onKeepAlive: (() -> Unit)? = null
 ) {
     val title = when (kind) {
         Celebrate.STEP1_DONE -> "第一步完成"
@@ -1389,6 +1462,25 @@ private fun CelebrateDialog(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+            if (kind == Celebrate.ALL_DONE && onKeepAlive != null) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.5.dp, Amber, RoundedCornerShape(10.dp))
+                        .clickable { onKeepAlive() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "再去开保活（防止被手机停掉）",
+                        color = Amber,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             if (kind != Celebrate.ALL_DONE) {
                 Text(

@@ -8,6 +8,43 @@ package com.dustan.speak
  */
 object Logic {
 
+    enum class HomeStatusLine { PERMISSION_OFF, MUTE_REASON, KEEP_ALIVE_HINT }
+
+    /**
+     * Home bottom line: permission off keeps the amber reopen-guide
+     * line; a current mute reason always wins; otherwise (permission
+     * on, nothing blocking speech) the line points at the keep-alive
+     * guide, since a phone killing the app in the background is the
+     * usual reason it "老不念".
+     */
+    fun homeStatusLine(
+        permissionGranted: Boolean,
+        muteReason: String?
+    ): HomeStatusLine = when {
+        !permissionGranted -> HomeStatusLine.PERMISSION_OFF
+        !muteReason.isNullOrEmpty() -> HomeStatusLine.MUTE_REASON
+        else -> HomeStatusLine.KEEP_ALIVE_HINT
+    }
+
+    /**
+     * The keep-alive guide auto-pops exactly once, right after the
+     * first completed permission guide (the all-done card queues it
+     * via [autoPending]). Never stacked over the celebration card,
+     * the guide itself or an update card, and never again once
+     * [autoShown] is marked. Users who finished setup before this
+     * existed have no pending flag, so they are never auto-popped.
+     */
+    fun shouldAutoShowKeepAlive(
+        autoShown: Boolean,
+        autoPending: Boolean,
+        onHome: Boolean,
+        celebrateShowing: Boolean,
+        keepAliveShowing: Boolean,
+        updateShowing: Boolean
+    ): Boolean =
+        !autoShown && autoPending && onHome &&
+            !celebrateShowing && !keepAliveShowing && !updateShowing
+
     /** Theme mode: 0 follow system, 1 light, 2 dark. */
     fun resolveDarkTheme(themeMode: Int, systemDark: Boolean): Boolean =
         when (themeMode) {
