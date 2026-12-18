@@ -580,6 +580,32 @@ class LogicTest {
     }
 
     @Test
+    fun notificationSwitchTextFollowsMaster() {
+        assertEquals(
+            "朗读中" to "暂停朗读",
+            Logic.notificationSwitchText(masterEnabled = true)
+        )
+        assertEquals(
+            "已暂停" to "继续朗读",
+            Logic.notificationSwitchText(masterEnabled = false)
+        )
+    }
+
+    @Test
+    fun notificationSwitchOnPostsOffCancels() {
+        // Switch on: the notification stays, master paused or not.
+        assertEquals(
+            Logic.NotificationSwitchAction.POST,
+            Logic.notificationSwitchAction(switchOn = true)
+        )
+        // Switch off: cancel it, whatever the master state.
+        assertEquals(
+            Logic.NotificationSwitchAction.CANCEL,
+            Logic.notificationSwitchAction(switchOn = false)
+        )
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

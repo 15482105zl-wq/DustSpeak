@@ -1,5 +1,6 @@
 package com.dustan.speak
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -20,7 +21,9 @@ import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,7 +91,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -438,6 +444,11 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
         }
     }
 
+    // 通知栏开关：make sure the ongoing notification matches the
+    // saved switch whenever the app opens (it also restores after
+    // reboot / update via BootReceiver).
+    LaunchedEffect(Unit) { NotificationSwitch.refresh(context) }
+
     // Automatic check on open, at most once a day, silent unless a
     // newer release exists and it was not snoozed or skipped.
     LaunchedEffect(Unit) {
@@ -586,6 +597,9 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
             }
             prevSelectedCount = count
             selectedCount = count
+            // The 通知栏开关 button flips the same preference; keep
+            // the home circle in step with it.
+            masterEnabled = Prefs.masterEnabled(context)
             delay(1000)
         }
     }
@@ -640,6 +654,7 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
                     masterEnabled = !masterEnabled
                     Prefs.setMasterEnabled(context, masterEnabled)
                     if (!masterEnabled) SpeakEngine.stopAll()
+                    NotificationSwitch.refresh(context)
                 }
             },
             onCircleLongPress = {
@@ -1096,7 +1111,12 @@ private fun HomeScreen(
                     // its metrics are untouched; the whole line is
                     // the tap target.
                     Text(
-                        "通知读取权限：已开启 · 手机老不念？去保活引导 ›",
+                        buildAnnotatedString {
+                            append("通知读取权限：已开启 ")
+                            withStyle(SpanStyle(color = Amber)) {
+                                append("· 手机老不念？去保活引导 ›")
+                            }
+                        },
                         color = Faint,
                         fontSize = (12 * ff).sp,
                         maxLines = 1,
@@ -2343,6 +2363,28 @@ private fun SettingsScreen(
     var skipGroup by remember { mutableStateOf(Prefs.skipGroupSummary(context)) }
     var duckMusic by remember { mutableStateOf(Prefs.duckMusic(context)) }
     var shakeLevel by remember { mutableStateOf(Prefs.shakeLevel(context)) }
+    var notificationSwitch by remember {
+        mutableStateOf(Prefs.notificationSwitch(context))
+    }
+    // Android 13+: turning 通知栏开关 on asks for the notification
+    // permission first. Refused: the switch bounces back off.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            notificationSwitch = true
+            Prefs.setNotificationSwitch(context, true)
+            NotificationSwitch.refresh(context)
+        } else {
+            notificationSwitch = false
+            Prefs.setNotificationSwitch(context, false)
+            Toast.makeText(
+                context,
+                "没给通知权限，通知栏开关开不了",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     var dialog by remember { mutableStateOf<String?>(null) }
 
@@ -2492,6 +2534,27 @@ private fun SettingsScreen(
                 subtitle = "免得手机把 DustSpeak 停掉，停了就不念了",
                 value = "",
                 onClick = { dialog = "keepAlive" }
+            )
+            SwitchRow(rowHeight = 68, titleSize = 16, descSize = 12,
+                title = "通知栏开关",
+                subtitle = "下拉通知栏里显示一条，可以直接暂停或继续朗读",
+                checked = notificationSwitch,
+                onCheckedChange = { wantOn ->
+                    if (!wantOn) {
+                        notificationSwitch = false
+                        Prefs.setNotificationSwitch(context, false)
+                        NotificationSwitch.refresh(context)
+                    } else if (NotificationSwitch.hasPermission(context)) {
+                        notificationSwitch = true
+                        Prefs.setNotificationSwitch(context, true)
+                        NotificationSwitch.refresh(context)
+                    } else {
+                        // Stay off until the user grants it.
+                        notificationPermissionLauncher.launch(
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                    }
+                }
             )
             NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
                 title = "检查更新",

@@ -44,6 +44,13 @@ object Prefs {
     fun setHideFromRecents(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean("hide_from_recents", value).commit()
 
+    /** 通知栏开关：下拉通知栏里常驻一条，可暂停/继续，默认关。 */
+    fun notificationSwitch(context: Context): Boolean =
+        prefs(context).getBoolean("notification_switch", false)
+
+    fun setNotificationSwitch(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("notification_switch", value).commit()
+
     /** Appearance: 0 = follow system (default), 1 = light, 2 = dark.
      *  Existing installs have no key, so they follow the system. */
     fun themeMode(context: Context): Int =

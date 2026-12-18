@@ -45,6 +45,26 @@ object Logic {
         !autoShown && autoPending && onHome &&
             !celebrateShowing && !keepAliveShowing && !updateShowing
 
+    // ---- Notification-bar switch (通知栏开关) ----
+
+    enum class NotificationSwitchAction { POST, CANCEL }
+
+    /**
+     * The switch decides whether the ongoing notification exists at
+     * all: on posts it (and keeps it, paused or not), off cancels
+     * it. The master switch only changes its wording, never whether
+     * it is there.
+     */
+    fun notificationSwitchAction(switchOn: Boolean): NotificationSwitchAction =
+        if (switchOn) NotificationSwitchAction.POST
+        else NotificationSwitchAction.CANCEL
+
+    /** Content line and button label for the ongoing notification,
+     *  following the master switch. */
+    fun notificationSwitchText(masterEnabled: Boolean): Pair<String, String> =
+        if (masterEnabled) "朗读中" to "暂停朗读"
+        else "已暂停" to "继续朗读"
+
     /** Theme mode: 0 follow system, 1 light, 2 dark. */
     fun resolveDarkTheme(themeMode: Int, systemDark: Boolean): Boolean =
         when (themeMode) {
