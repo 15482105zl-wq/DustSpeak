@@ -606,6 +606,32 @@ class LogicTest {
     }
 
     @Test
+    fun notificationSwitchForegroundWhenServiceRunning() {
+        // On + listener running: foreground notification, which the
+        // system guarantees to show (plain ones get hidden on vivo).
+        assertEquals(
+            Logic.NotificationSwitchMode.FOREGROUND,
+            Logic.notificationSwitchMode(switchOn = true, serviceRunning = true)
+        )
+        // On but service not up yet: plain for now, upgraded when
+        // the listener connects.
+        assertEquals(
+            Logic.NotificationSwitchMode.PLAIN,
+            Logic.notificationSwitchMode(switchOn = true, serviceRunning = false)
+        )
+        // Off: cancel and stop foreground, service running or not;
+        // never start foreground with the switch off.
+        assertEquals(
+            Logic.NotificationSwitchMode.CANCEL,
+            Logic.notificationSwitchMode(switchOn = false, serviceRunning = true)
+        )
+        assertEquals(
+            Logic.NotificationSwitchMode.CANCEL,
+            Logic.notificationSwitchMode(switchOn = false, serviceRunning = false)
+        )
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

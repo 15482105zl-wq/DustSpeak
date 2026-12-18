@@ -20,6 +20,11 @@
     <!-- 通知栏开关：下拉通知栏里常驻一条，可直接暂停或继续朗读。
          安卓 13 以上打开开关时才向用户申请。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 通知栏开关改由前台服务发通知，系统保证在通知栏显示
+         （普通通知在 vivo 上会被藏起来看不到）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <queries>
         <intent>
@@ -49,11 +54,15 @@
         <service
             android:name=".SpeakService"
             android:exported="true"
+            android:foregroundServiceType="specialUse"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Notification reading switch in the notification shade: shows whether reading is on and lets the user pause or resume it" />
         </service>
 
         <!-- Shares the downloaded update apk with the system installer. -->

@@ -40,17 +40,24 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 /**
- * 通知栏开关：a plain ongoing notification (no foreground service) in
- * the notification shade, so the user can pause or resume reading
- * without opening the app. Lowest importance, silent, no vibration,
- * nothing shown on the lock screen. Tapping the notification opens
- * the app; its one button flips the master switch. DustSpeak's own
+ * 通知栏开关：an ongoing notification in the notification shade, so
+ * the user can pause or resume reading without opening the app.
+ * Posted as SpeakService's foreground-service notification (the way
+ * Voice Notify and DustSkip do it), because the system guarantees
+ * foreground notifications are shown, while a plain ongoing
+ * notification gets hidden on vivo. If the listener service is not
+ * running yet, or the system refuses the foreground start, it falls
+ * back to a plain notification and upgrades on the next refresh
+ * (listener connected, app opened, switch toggled). Silent, no
+ * vibration, nothing shown on the lock screen. Tapping it opens the
+ * app; its one button flips the master switch. DustSpeak's own
  * notifications are never read aloud (SpeakService skips its own
  * package), so this one cannot speak itself.
  */
 object NotificationSwitch {
-    private const val CHANNEL_ID = "dustspeak_switch"
-    private const val NOTIFICATION_ID = 1009
+    private const val OLD_CHANNEL_ID = "dustspeak_switch"
+    private const val CHANNEL_ID = "dustspeak_switch_v2"
+    const val NOTIFICATION_ID = 1009
     const val ACTION_TOGGLE = "com.dustan.speak.TOGGLE_MASTER"
 
     /** Android 13+ needs the runtime permission; older versions do not. */
@@ -60,15 +67,30 @@ object NotificationSwitch {
                 context, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
 
-    /** Post or cancel to match the saved switch and master state. */
+    /** Show or remove to match the saved switch and master state. */
     fun refresh(context: Context) {
-        when (Logic.notificationSwitchAction(Prefs.notificationSwitch(context))) {
-            Logic.NotificationSwitchAction.POST -> post(context)
-            Logic.NotificationSwitchAction.CANCEL -> cancel(context)
+        val service = SpeakService.instance
+        when (Logic.notificationSwitchMode(
+            Prefs.notificationSwitch(context), service != null
+        )) {
+            Logic.NotificationSwitchMode.FOREGROUND -> {
+                // Refused (background-start limits, OEM quirk): fall
+                // back to a plain notification, never crash.
+                if (service == null || !service.startSwitchForeground()) {
+                    postPlain(context)
+                }
+            }
+            Logic.NotificationSwitchMode.PLAIN -> postPlain(context)
+            Logic.NotificationSwitchMode.CANCEL -> cancel(context)
         }
     }
 
     fun cancel(context: Context) {
+        try {
+            SpeakService.instance?.stopSwitchForeground()
+        } catch (e: Exception) {
+            // Not in foreground; cancelling below still applies.
+        }
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager?.cancel(NOTIFICATION_ID)
@@ -77,15 +99,17 @@ object NotificationSwitch {
         }
     }
 
-    private fun post(context: Context) {
-        try {
+    /** Build the switch notification (also creates the channel and
+     *  deletes the old lowest-importance one). Null on failure. */
+    fun buildNotification(context: Context): android.app.Notification? {
+        return try {
             val manager =
-                context.getSystemService(NotificationManager::class.java) ?: return
-            // Lowest importance: no sound, no vibration, no heads-up,
-            // tucked at the bottom of the shade. Lock screen shows
-            // nothing of it.
+                context.getSystemService(NotificationManager::class.java)
+                    ?: return null
+            // Low importance: shown in the shade, no sound, no
+            // vibration, no heads-up. Lock screen shows nothing.
             val channel = NotificationChannel(
-                CHANNEL_ID, "通知栏开关", NotificationManager.IMPORTANCE_MIN
+                CHANNEL_ID, "通知栏开关", NotificationManager.IMPORTANCE_LOW
             ).apply {
                 setShowBadge(false)
                 setSound(null, null)
@@ -93,6 +117,8 @@ object NotificationSwitch {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
             }
             manager.createNotificationChannel(channel)
+            // The 1.0.9 plain-notification channel is gone for good.
+            manager.deleteNotificationChannel(OLD_CHANNEL_ID)
 
             val (content, button) =
                 Logic.notificationSwitchText(Prefs.masterEnabled(context))
@@ -113,7 +139,7 @@ object NotificationSwitch {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("DustSpeak")
                 .setContentText(content)
@@ -121,12 +147,22 @@ object NotificationSwitch {
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setShowWhen(false)
-                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setContentIntent(openIntent)
                 .addAction(0, button, toggleIntent)
                 .build()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun postPlain(context: Context) {
+        try {
+            val notification = buildNotification(context) ?: return
+            val manager =
+                context.getSystemService(NotificationManager::class.java) ?: return
             manager.notify(NOTIFICATION_ID, notification)
         } catch (e: Exception) {
             // Permission revoked or an OEM quirk: the switch stays as

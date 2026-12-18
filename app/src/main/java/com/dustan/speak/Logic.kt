@@ -59,6 +59,25 @@ object Logic {
         if (switchOn) NotificationSwitchAction.POST
         else NotificationSwitchAction.CANCEL
 
+    enum class NotificationSwitchMode { FOREGROUND, PLAIN, CANCEL }
+
+    /**
+     * How the switch notification is shown. On + listener service
+     * running: as that service's foreground notification, which the
+     * system guarantees to show in the shade (a plain notification
+     * gets hidden on vivo). On but service not running yet: plain
+     * for now, upgraded to foreground when the listener connects.
+     * Off: cancel and stop foreground; never start foreground.
+     */
+    fun notificationSwitchMode(
+        switchOn: Boolean,
+        serviceRunning: Boolean
+    ): NotificationSwitchMode = when {
+        !switchOn -> NotificationSwitchMode.CANCEL
+        serviceRunning -> NotificationSwitchMode.FOREGROUND
+        else -> NotificationSwitchMode.PLAIN
+    }
+
     /** Content line and button label for the ongoing notification,
      *  following the master switch. */
     fun notificationSwitchText(masterEnabled: Boolean): Pair<String, String> =

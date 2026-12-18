@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -19,21 +20,73 @@ import androidx.core.app.NotificationManagerCompat
 /**
  * Listens for notifications and speaks the ones from apps the user selected.
  * The system binds this service after the user grants notification access,
- * and rebinds it after a reboot, so no foreground service is needed.
+ * and rebinds it after a reboot. Reading itself needs no foreground
+ * service; only the optional 通知栏开关 notification is posted as this
+ * service's foreground notification (specialUse), because the system
+ * guarantees foreground notifications show in the shade while plain
+ * ongoing ones get hidden on vivo. Switch off: never foreground.
  */
 class SpeakService : NotificationListenerService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var rebindAttempts = 0
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onListenerConnected() {
+        instance = this
         rebindAttempts = 0
         isConnected = true
+        // 通知栏开关开着就恢复前台通知（开机、更新、重连后都走这里）。
+        NotificationSwitch.refresh(this)
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         isConnected = false
         super.onDestroy()
+    }
+
+    /**
+     * Show the 通知栏开关 notification as this service's foreground
+     * notification. False when the system refuses (background-start
+     * limits etc.); the caller then falls back to a plain one.
+     */
+    fun startSwitchForeground(): Boolean {
+        val notification = NotificationSwitch.buildNotification(this)
+            ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    NotificationSwitch.NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NotificationSwitch.NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            // ForegroundServiceStartNotAllowedException and friends:
+            // plain-notification fallback, never crash the listener.
+            false
+        }
+    }
+
+    /** Switch turned off: leave foreground and remove the notification. */
+    fun stopSwitchForeground() {
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (e: Exception) {
+            // Not in foreground; nothing to stop.
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -313,6 +366,12 @@ class SpeakService : NotificationListenerService() {
         /** Whether the system currently has this listener bound. */
         @Volatile
         var isConnected: Boolean = false
+            private set
+
+        /** The running listener service, for the 通知栏开关
+         *  foreground notification. Null when not bound/created. */
+        @Volatile
+        var instance: SpeakService? = null
             private set
 
         private val recoveryHandler = Handler(Looper.getMainLooper())
