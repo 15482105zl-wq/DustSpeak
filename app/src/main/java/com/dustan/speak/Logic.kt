@@ -438,10 +438,59 @@ object Logic {
     }
 
     /**
+     * Group-chat body shape: "名字: 内容" or "名字：内容", where the
+     * title is the group name. Deliberately conservative so a name
+     * is never invented: the name is 1-20 letters/digits with at
+     * least one letter (no punctuation, spaces, or web addresses),
+     * an ASCII colon must be followed by a space, and there must
+     * be content after the colon. Returns (name, content) or null
+     * when it does not clearly look like a group message.
+     */
+    fun parseGroupSender(cleanBody: String): Pair<String, String>? {
+        val asciiColon = cleanBody.indexOf(':')
+        val fullColon = cleanBody.indexOf('：')
+        val colon = when {
+            asciiColon < 0 -> fullColon
+            fullColon < 0 -> asciiColon
+            else -> minOf(asciiColon, fullColon)
+        }
+        if (colon <= 0) return null
+        val name = cleanBody.substring(0, colon)
+        val rest = cleanBody.substring(colon + 1)
+        // WeChat writes "名字: 内容"; an ASCII colon glued to the
+        // content ("12:30") is a time or a ratio, not a sender.
+        if (cleanBody[colon] == ':' &&
+            (rest.isEmpty() || !rest.first().isWhitespace())
+        ) {
+            return null
+        }
+        val content = rest.trim()
+        if (content.isEmpty()) return null
+        val nameLength = name.codePointCount(0, name.length)
+        if (nameLength !in 1..20) return null
+        var hasLetter = false
+        var i = 0
+        while (i < name.length) {
+            val codePoint = name.codePointAt(i)
+            if (!Character.isLetterOrDigit(codePoint)) return null
+            if (Character.isLetter(codePoint)) hasLetter = true
+            i += Character.charCount(codePoint)
+        }
+        if (!hasLetter) return null
+        return name to content
+    }
+
+    /**
      * Compose the sentence to speak.
      * @param mode 0 = full content, 1 = only who sent it
      * @param maxLength 0 = no limit, otherwise cap the message content
      *  (app name and sender do not count toward the limit)
+     *
+     * Full content reads "应用名，发送人说：内容", or
+     * "应用名，群名里名字说：内容" for a group message. With no
+     * sender it is "应用名：内容"; with no content the old shape
+     * ("应用名。标题") is kept. Only the spoken text changes;
+     * recent notifications keep the original title and body.
      */
     fun composeSpeech(
         appLabel: String,
@@ -460,18 +509,28 @@ object Logic {
             }
         }
         // The length limit counts message content only, never the
-        // app name or the sender. With no body, the title itself is
-        // the content, so it is the part that gets truncated.
-        val parts = mutableListOf(appLabel)
-        when {
-            cleanBody.isNotEmpty() && cleanBody != cleanTitle -> {
-                if (cleanTitle.isNotEmpty()) parts += cleanTitle
-                parts += truncateSpeech(cleanBody, maxLength)
+        // app name, group name, or sender. With no body, the title
+        // itself is the content, so it is the part that gets
+        // truncated, in the old shape.
+        if (cleanBody.isEmpty() || cleanBody == cleanTitle) {
+            val content = cleanBody.ifEmpty { cleanTitle }
+            return if (content.isEmpty()) {
+                appLabel
+            } else {
+                "$appLabel。${truncateSpeech(content, maxLength)}"
             }
-            cleanBody.isNotEmpty() -> parts += truncateSpeech(cleanBody, maxLength)
-            cleanTitle.isNotEmpty() -> parts += truncateSpeech(cleanTitle, maxLength)
         }
-        return parts.joinToString("。")
+        if (cleanTitle.isEmpty()) {
+            return "$appLabel：${truncateSpeech(cleanBody, maxLength)}"
+        }
+        val group = parseGroupSender(cleanBody)
+        if (group != null && group.first != cleanTitle) {
+            val (name, content) = group
+            return "$appLabel，${cleanTitle}里${name}说：" +
+                truncateSpeech(content, maxLength)
+        }
+        return "$appLabel，${cleanTitle}说：" +
+            truncateSpeech(cleanBody, maxLength)
     }
 
     /**

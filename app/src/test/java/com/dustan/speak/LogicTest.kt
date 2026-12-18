@@ -32,7 +32,7 @@ class LogicTest {
     @Test
     fun composeFullAndSenderOnly() {
         assertEquals(
-            "微信。张三。晚上一起吃饭吗",
+            "微信，张三说：晚上一起吃饭吗",
             Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 0, maxLength = 0)
         )
         assertEquals(
@@ -42,11 +42,11 @@ class LogicTest {
         // Limit counts message content only: 6 chars of body,
         // app name and sender are extra.
         assertEquals(
-            "微信。张三。晚上一起吃…",
+            "微信，张三说：晚上一起吃…",
             Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗", mode = 0, maxLength = 6)
         )
         assertEquals(
-            "很长的应用名字。很长很长的发送人名字。晚上…",
+            "很长的应用名字，很长很长的发送人名字说：晚上…",
             Logic.composeSpeech(
                 "很长的应用名字", "很长很长的发送人名字",
                 "晚上一起吃饭吗", mode = 0, maxLength = 3
@@ -56,6 +56,79 @@ class LogicTest {
         assertEquals(
             "微信。晚上一起…",
             Logic.composeSpeech("微信", "晚上一起吃饭吗", "", mode = 0, maxLength = 5)
+        )
+    }
+
+    @Test
+    fun composeGroupAndFallbacks() {
+        // No sender: "应用名：内容".
+        assertEquals(
+            "微信：晚上一起吃饭吗",
+            Logic.composeSpeech("微信", "", "晚上一起吃饭吗", 0, 0)
+        )
+        // No content keeps the old shape; nothing at all is the app.
+        assertEquals(
+            "微信。张三",
+            Logic.composeSpeech("微信", "张三", "", 0, 0)
+        )
+        assertEquals(
+            "微信。张三",
+            Logic.composeSpeech("微信", "张三", "张三", 0, 0)
+        )
+        assertEquals("微信", Logic.composeSpeech("微信", "", "", 0, 0))
+        // Sender-only mode is unchanged, group body or not.
+        assertEquals(
+            "微信，家人群发来消息",
+            Logic.composeSpeech("微信", "家人群", "张三: 在吗", 1, 0)
+        )
+        // Group chat, ASCII colon with space and fullwidth colon:
+        // the name prefix leaves the content.
+        assertEquals(
+            "微信，家人群里张三说：晚上一起吃饭吗",
+            Logic.composeSpeech("微信", "家人群", "张三: 晚上一起吃饭吗", 0, 0)
+        )
+        assertEquals(
+            "微信，家人群里李四说：我到了",
+            Logic.composeSpeech("微信", "家人群", "李四：我到了", 0, 0)
+        )
+        // Group limit counts only the content after the name.
+        assertEquals(
+            "微信，家人群里张三说：晚上…",
+            Logic.composeSpeech("微信", "家人群", "张三: 晚上一起吃饭吗", 0, 3)
+        )
+        // Title equals the name: not a group, plain rule applies.
+        assertEquals(
+            "微信，张三说：张三: 在吗",
+            Logic.composeSpeech("微信", "张三", "张三: 在吗", 0, 0)
+        )
+        // No group name: plain "应用名：内容", prefix kept.
+        assertEquals(
+            "微信：张三: 在吗",
+            Logic.composeSpeech("微信", "", "张三: 在吗", 0, 0)
+        )
+        // Unclear shapes fall back instead of inventing a name:
+        // name over 20 chars, name with a space or punctuation,
+        // a time, and a colon with nothing after it.
+        val longName = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子"
+        assertEquals(
+            "微信，家人群说：$longName: 在吗",
+            Logic.composeSpeech("微信", "家人群", "$longName: 在吗", 0, 0)
+        )
+        assertEquals(
+            "微信，家人群说：张 三: 在吗",
+            Logic.composeSpeech("微信", "家人群", "张 三: 在吗", 0, 0)
+        )
+        assertEquals(
+            "微信，家人群说：张三!: 在吗",
+            Logic.composeSpeech("微信", "家人群", "张三!: 在吗", 0, 0)
+        )
+        assertEquals(
+            "日历，日程说：12:30 开会",
+            Logic.composeSpeech("日历", "日程", "12:30 开会", 0, 0)
+        )
+        assertEquals(
+            "微信，家人群说：张三:",
+            Logic.composeSpeech("微信", "家人群", "张三: ", 0, 0)
         )
     }
 
@@ -641,7 +714,7 @@ class LogicTest {
         // Composed speech cleans title and body, original untouched
         // (history keeps the raw title/body).
         assertEquals(
-            "微信。张三。在吗",
+            "微信，张三说：在吗",
             Logic.composeSpeech("微信", "[3条]张三", "[2条]在吗", 0, 0)
         )
     }
@@ -662,7 +735,7 @@ class LogicTest {
             Logic.cleanSpeechText("地址是https://example.com/a。")
         )
         assertEquals(
-            "微信。张三。链接",
+            "微信，张三说：链接",
             Logic.composeSpeech(
                 "微信", "张三", "https://example.com/x", 0, 0
             )
@@ -697,7 +770,7 @@ class LogicTest {
             Logic.cleanSpeechText("Your code is 123456.")
         )
         assertEquals(
-            "微信。张三。晚上一起吃饭吗？",
+            "微信，张三说：晚上一起吃饭吗？",
             Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗？", 0, 0)
         )
     }
