@@ -68,10 +68,12 @@ object SpeakEngine {
         DONE, STOPPED, FAILED,
 
         /**
-         * No usable Chinese voice (setLanguage missing/not
-         * supported, or the engine never initialised). Kept apart
-         * from FAILED so the test playback can explain it and the
-         * history can name the real reason.
+         * Speaking itself failed (speak() ERROR or onError) and no
+         * Chinese voice was detected on the engine. Kept apart from
+         * FAILED so the test playback can explain it and the
+         * history can name the real reason. Detection alone never
+         * produces this: with no Chinese voice detected, speech is
+         * still attempted with the phone's default voice.
          */
         FAILED_NO_CHINESE_VOICE
     }
@@ -90,6 +92,13 @@ object SpeakEngine {
     private var appContext: Context? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+
+    /**
+     * Whether the current engine was detected to have a Chinese
+     * voice. Only names the failure reason if speaking then fails;
+     * never blocks speech.
+     */
+    private var chineseVoiceDetected = true
     private var ttsInitAttempts = 0
 
     /**
@@ -299,24 +308,60 @@ object SpeakEngine {
                     initTimeout = null
                     if (status == TextToSpeech.SUCCESS) {
                         ttsInitAttempts = 0
-                        val result = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                        val fallback =
-                            if (result == TextToSpeech.LANG_MISSING_DATA ||
-                                result == TextToSpeech.LANG_NOT_SUPPORTED
-                            ) {
-                                engine.setLanguage(Locale.CHINESE)
-                            } else {
-                                result
+                        // Generous Chinese detection: try each
+                        // spelling in turn, then the engine's
+                        // available languages. Whatever the result,
+                        // speech goes ahead -- a detection miss must
+                        // never silence a notification the phone
+                        // could have read.
+                        val results = mutableListOf<Int>()
+                        for (locale in listOf(
+                            Locale.SIMPLIFIED_CHINESE,
+                            Locale.CHINESE,
+                            Locale("zh", "CN")
+                        )) {
+                            val result = try {
+                                engine.setLanguage(locale)
+                            } catch (e: Exception) {
+                                TextToSpeech.LANG_NOT_SUPPORTED
                             }
-                        if (Logic.isChineseVoiceMissing(result, fallback)) {
-                            // No Chinese voice on this phone:
-                            // speaking with the default voice would
-                            // read Chinese wrong, so fail with the
-                            // real reason. The next notification
-                            // builds a fresh engine and checks
-                            // again, in case a voice was installed.
-                            failAllNoChineseVoice()
-                            return@post
+                            results += result
+                            if (result >= TextToSpeech.LANG_AVAILABLE) break
+                        }
+                        val available = try {
+                            engine.availableLanguages ?: emptySet()
+                        } catch (e: Exception) {
+                            emptySet()
+                        }
+                        chineseVoiceDetected = Logic.hasChineseVoice(
+                            results, available.map { it.language }
+                        )
+                        if (!chineseVoiceDetected) {
+                            // No Chinese detected: speak with the
+                            // phone's default voice anyway, exactly
+                            // as before 1.0.11. Only if speak()
+                            // then errors is the missing Chinese
+                            // voice named as the reason.
+                            try {
+                                engine.setLanguage(Locale.getDefault())
+                            } catch (e: Exception) {
+                                // Default voice stays as it is.
+                            }
+                        } else if (results.none {
+                                it >= TextToSpeech.LANG_AVAILABLE
+                            }
+                        ) {
+                            // Chinese only showed up in the available
+                            // list; point the engine at it.
+                            available.firstOrNull {
+                                it.language.equals("zh", ignoreCase = true)
+                            }?.let { zh ->
+                                try {
+                                    engine.setLanguage(zh)
+                                } catch (e: Exception) {
+                                    // Speak with whatever is set.
+                                }
+                            }
                         }
                         engine.setAudioAttributes(audioAttributes)
                         engine.setOnUtteranceProgressListener(
@@ -459,20 +504,18 @@ object SpeakEngine {
             return
         }
         ttsInitAttempts = 0
-        // The engine never initialised: same user-facing reason as
-        // a missing Chinese voice, install/enable one to fix it.
-        failAllNoChineseVoice()
+        // The engine never initialised. That is a plain failure,
+        // not proof of a missing Chinese voice.
+        failAll()
     }
 
     /**
-     * Nothing queued can be spoken: no usable Chinese voice, or
-     * the engine never initialised. Everything waiting is reported
-     * with that reason (never a dialog from here; the test playback
-     * decides to explain, notifications just record it), and the
-     * engine is shut down so the next attempt checks afresh.
+     * Nothing queued can be spoken because the engine never
+     * initialised. Everything waiting is reported failed, and the
+     * engine is shut down so the next attempt starts afresh.
      */
     @Synchronized
-    private fun failAllNoChineseVoice() {
+    private fun failAll() {
         shutdownEngine()
         val item = current
         current = null
@@ -482,8 +525,8 @@ object SpeakEngine {
         queue.clear()
         _speakingState.value = false
         onSpeakingEnded()
-        item?.onResult(Outcome.FAILED_NO_CHINESE_VOICE)
-        queued.forEach { it.onResult(Outcome.FAILED_NO_CHINESE_VOICE) }
+        item?.onResult(Outcome.FAILED)
+        queued.forEach { it.onResult(Outcome.FAILED) }
         shutdownEngineIfIdle()
     }
 
@@ -558,7 +601,7 @@ object SpeakEngine {
             TextToSpeech.ERROR
         }
         if (result == TextToSpeech.ERROR) {
-            onPreStartFailure(next)
+            onPreStartFailure(next, speakOrErrorFailed = true)
         }
     }
 
@@ -584,8 +627,25 @@ object SpeakEngine {
             return
         }
         val item = current ?: return
-        onPreStartFailure(item)
+        // No onStart is a swallowed utterance, not proof of a
+        // missing Chinese voice.
+        onPreStartFailure(item, speakOrErrorFailed = false)
     }
+
+    /**
+     * Name a speaking failure: only a speak() ERROR / onError with
+     * no Chinese voice detected is blamed on the missing voice.
+     * Timeouts and watchdog expiries stay plain failures.
+     */
+    private fun failureOutcome(speakOrErrorFailed: Boolean): Outcome =
+        if (Logic.isNoChineseVoiceFailure(
+                chineseVoiceDetected, speakOrErrorFailed
+            )
+        ) {
+            Outcome.FAILED_NO_CHINESE_VOICE
+        } else {
+            Outcome.FAILED
+        }
 
     /**
      * The current utterance failed before it started speaking:
@@ -593,10 +653,10 @@ object SpeakEngine {
      * onStart never came. Shut the engine down, build a fresh one
      * and speak the same item once more, ahead of everything queued
      * behind it. A second pre-start failure (or one after it had
-     * started) is reported failed.
+     * started) is reported failed, named by [failureOutcome].
      */
     @Synchronized
-    private fun onPreStartFailure(item: Item) {
+    private fun onPreStartFailure(item: Item, speakOrErrorFailed: Boolean) {
         if (current !== item) return
         val action = Logic.preStartFailureAction(currentStarted, item.retried)
         current = null
@@ -615,7 +675,7 @@ object SpeakEngine {
                 _speakingState.value = false
                 onSpeakingEnded()
             }
-            item.onResult(Outcome.FAILED)
+            item.onResult(failureOutcome(speakOrErrorFailed))
             rebuildEngineAndContinue()
         }
     }
@@ -637,10 +697,18 @@ object SpeakEngine {
         }
         val item = current ?: return
         if (outcome == Outcome.FAILED && !currentStarted) {
-            onPreStartFailure(item)
+            onPreStartFailure(item, speakOrErrorFailed = true)
             return
         }
-        finishCurrent(outcome, stopEngine = false)
+        // onError after it started: same naming rule.
+        finishCurrent(
+            if (outcome == Outcome.FAILED) {
+                failureOutcome(speakOrErrorFailed = true)
+            } else {
+                outcome
+            },
+            stopEngine = false
+        )
         if (outcome == Outcome.FAILED) {
             // Error after it had started: never repeated, and the
             // engine is suspect, so rebuild before the next item
@@ -657,7 +725,7 @@ object SpeakEngine {
     private fun onWatchdogTimeout() {
         val item = current ?: return
         if (!currentStarted) {
-            onPreStartFailure(item)
+            onPreStartFailure(item, speakOrErrorFailed = false)
             return
         }
         finishCurrent(Outcome.FAILED, stopEngine = true)

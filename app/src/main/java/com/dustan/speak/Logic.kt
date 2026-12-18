@@ -344,24 +344,38 @@ object Logic {
     }
 
     // TextToSpeech.setLanguage results, mirrored as ints so this
-    // stays pure: LANG_MISSING_DATA / LANG_NOT_SUPPORTED.
+    // stays pure: LANG_AVAILABLE and above mean the language can be
+    // spoken; LANG_MISSING_DATA / LANG_NOT_SUPPORTED are negative.
+    const val LANG_AVAILABLE = 0
     const val LANG_MISSING_DATA = -1
     const val LANG_NOT_SUPPORTED = -2
 
     /**
-     * No usable Chinese voice: both Simplified Chinese and Chinese
-     * came back missing-data or not-supported. Speaking anyway with
-     * the default voice would read Chinese wrong or not at all, so
-     * the item fails with that reason instead.
+     * Does the current engine have a Chinese voice? Any setLanguage
+     * attempt (Simplified Chinese, Chinese, zh-CN) returning
+     * LANG_AVAILABLE or above counts, and so does a zh entry in the
+     * engine's available languages. Detection is deliberately
+     * generous: a false "no Chinese" must never stop speech, it
+     * only names the reason if speaking then actually fails.
      */
-    fun isChineseVoiceMissing(
-        simplifiedResult: Int,
-        chineseResult: Int
+    fun hasChineseVoice(
+        setLanguageResults: List<Int>,
+        availableLanguageCodes: Collection<String>
     ): Boolean =
-        (simplifiedResult == LANG_MISSING_DATA ||
-            simplifiedResult == LANG_NOT_SUPPORTED) &&
-            (chineseResult == LANG_MISSING_DATA ||
-                chineseResult == LANG_NOT_SUPPORTED)
+        setLanguageResults.any { it >= LANG_AVAILABLE } ||
+            availableLanguageCodes.any { it.equals("zh", ignoreCase = true) }
+
+    /**
+     * A failure is only blamed on a missing Chinese voice when
+     * speaking itself failed (speak() returned ERROR or onError
+     * arrived) and no Chinese voice was detected. No Chinese voice
+     * on its own is never a failure: speech is attempted with the
+     * phone's default voice anyway.
+     */
+    fun isNoChineseVoiceFailure(
+        chineseVoiceDetected: Boolean,
+        speakOrErrorFailed: Boolean
+    ): Boolean = speakOrErrorFailed && !chineseVoiceDetected
 
     /**
      * Make notification text speakable, without touching the

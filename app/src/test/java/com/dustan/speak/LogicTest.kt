@@ -703,17 +703,56 @@ class LogicTest {
     }
 
     @Test
-    fun chineseVoiceMissingDecision() {
-        // Both missing/not-supported: no usable Chinese voice.
-        assertTrue(Logic.isChineseVoiceMissing(-1, -1))
-        assertTrue(Logic.isChineseVoiceMissing(-1, -2))
-        assertTrue(Logic.isChineseVoiceMissing(-2, -1))
-        assertTrue(Logic.isChineseVoiceMissing(-2, -2))
-        // Either one available (0 = available, 1/2 = country/
-        // variant available): fine.
-        assertFalse(Logic.isChineseVoiceMissing(0, -1))
-        assertFalse(Logic.isChineseVoiceMissing(-1, 0))
-        assertFalse(Logic.isChineseVoiceMissing(1, 2))
+    fun chineseVoiceDetectionIsGenerous() {
+        // Any of the three setLanguage attempts available counts:
+        // 0 = available, 1/2 = country/variant available.
+        assertTrue(Logic.hasChineseVoice(listOf(0), emptyList()))
+        assertTrue(Logic.hasChineseVoice(listOf(-1, 1), emptyList()))
+        assertTrue(Logic.hasChineseVoice(listOf(-2, -1, 2), emptyList()))
+        // All three missing/not-supported, but the engine lists a
+        // zh language: still counts as having Chinese.
+        assertTrue(
+            Logic.hasChineseVoice(listOf(-1, -2, -1), listOf("en", "zh"))
+        )
+        assertTrue(
+            Logic.hasChineseVoice(listOf(-1, -1, -1), listOf("ZH"))
+        )
+        // Nothing anywhere: no Chinese detected. Speech is still
+        // attempted with the default voice; this alone is not a
+        // failure (see below).
+        assertFalse(
+            Logic.hasChineseVoice(listOf(-1, -2, -1), listOf("en", "ja"))
+        )
+        assertFalse(Logic.hasChineseVoice(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun noChineseVoiceOnlyBlamedWhenSpeakingFails() {
+        // No Chinese detected + speak() ERROR / onError: the
+        // missing voice is named as the reason.
+        assertTrue(
+            Logic.isNoChineseVoiceFailure(
+                chineseVoiceDetected = false, speakOrErrorFailed = true
+            )
+        )
+        // No Chinese detected but speech worked (or only timed
+        // out): not a missing-voice failure.
+        assertFalse(
+            Logic.isNoChineseVoiceFailure(
+                chineseVoiceDetected = false, speakOrErrorFailed = false
+            )
+        )
+        // Chinese detected and speaking failed: plain engine error.
+        assertFalse(
+            Logic.isNoChineseVoiceFailure(
+                chineseVoiceDetected = true, speakOrErrorFailed = true
+            )
+        )
+        assertFalse(
+            Logic.isNoChineseVoiceFailure(
+                chineseVoiceDetected = true, speakOrErrorFailed = false
+            )
+        )
     }
 
     @Test

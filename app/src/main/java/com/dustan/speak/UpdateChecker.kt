@@ -51,9 +51,9 @@ object UpdateChecker {
 
     fun currentVersion(context: Context): String = try {
         context.packageManager
-            .getPackageInfo(context.packageName, 0).versionName ?: "1.0.11"
+            .getPackageInfo(context.packageName, 0).versionName ?: "1.0.12"
     } catch (e: Exception) {
-        "1.0.11"
+        "1.0.12"
     }
 
     /** Blocking; call from a background dispatcher. */
