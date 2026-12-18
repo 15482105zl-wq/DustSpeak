@@ -233,8 +233,8 @@ object Logic {
      * ("来电", "语音通话") and is only used when there is no title.
      */
     fun composeCallSpeech(appLabel: String, title: String, body: String): String {
-        val caller = title.trim()
-        val label = body.trim()
+        val caller = cleanSpeechText(title)
+        val label = cleanSpeechText(body)
         return when {
             caller.isNotEmpty() -> "$appLabel，${caller}来电"
             label.isNotEmpty() -> "$appLabel，$label"
@@ -343,6 +343,76 @@ object Logic {
             category == "service" || category == "navigation"
     }
 
+    // TextToSpeech.setLanguage results, mirrored as ints so this
+    // stays pure: LANG_MISSING_DATA / LANG_NOT_SUPPORTED.
+    const val LANG_MISSING_DATA = -1
+    const val LANG_NOT_SUPPORTED = -2
+
+    /**
+     * No usable Chinese voice: both Simplified Chinese and Chinese
+     * came back missing-data or not-supported. Speaking anyway with
+     * the default voice would read Chinese wrong or not at all, so
+     * the item fails with that reason instead.
+     */
+    fun isChineseVoiceMissing(
+        simplifiedResult: Int,
+        chineseResult: Int
+    ): Boolean =
+        (simplifiedResult == LANG_MISSING_DATA ||
+            simplifiedResult == LANG_NOT_SUPPORTED) &&
+            (chineseResult == LANG_MISSING_DATA ||
+                chineseResult == LANG_NOT_SUPPORTED)
+
+    /**
+     * Make notification text speakable, without touching the
+     * original kept in recent notifications:
+     * - a leading "[N条]" count is dropped;
+     * - a web address is read as "链接", not spelled out;
+     * - emoji are not read;
+     * - a run of the same punctuation collapses to one.
+     * Everything else is left exactly as written.
+     */
+    fun cleanSpeechText(text: String): String {
+        var cleaned = text.trim()
+        cleaned = cleaned.replace(LEADING_COUNT, "").trim()
+        cleaned = cleaned.replace(URL_PATTERN, "链接")
+        cleaned = buildString {
+            var i = 0
+            while (i < cleaned.length) {
+                val codePoint = cleaned.codePointAt(i)
+                if (!isEmojiCodePoint(codePoint)) {
+                    appendCodePoint(codePoint)
+                }
+                i += Character.charCount(codePoint)
+            }
+        }
+        cleaned = cleaned.replace(REPEATED_PUNCTUATION) { it.value.first().toString() }
+        cleaned = cleaned.replace(WHITESPACE_RUN, " ")
+        cleaned = cleaned.replace(SPACE_BEFORE_PUNCTUATION, "$1")
+        return cleaned.trim()
+    }
+
+    private val LEADING_COUNT =
+        Regex("""^(?:(?:\[|［)\s*\d+\s*条\s*(?:\]|］)\s*)+""")
+    private val URL_PATTERN = Regex(
+        """https?://[^\s，。、；：！？）】》」』"'“”‘’]+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val REPEATED_PUNCTUATION =
+        Regex("""([。！？，、；：,.!?;:…·~～])\1+""")
+    private val WHITESPACE_RUN = Regex("""\s+""")
+    private val SPACE_BEFORE_PUNCTUATION =
+        Regex("""\s+([，。！？、；：,.!?;:])""")
+
+    private fun isEmojiCodePoint(codePoint: Int): Boolean =
+        codePoint in 0x1F000..0x1FAFF || // pictographs, faces, flags, skin tones
+            codePoint in 0x2600..0x27BF || // misc symbols and dingbats
+            codePoint in 0x2300..0x23FF || // watch, hourglass, media symbols
+            codePoint in 0x2B00..0x2BFF || // stars and arrows
+            codePoint == 0xFE0F || // variation selector
+            codePoint == 0x200D || // zero-width joiner
+            codePoint == 0x20E3 // combining enclosing keycap
+
     /** Truncate by code points so emoji are never cut in half. */
     fun truncateSpeech(text: String, maxLength: Int): String {
         if (maxLength <= 0) return text
@@ -366,8 +436,8 @@ object Logic {
         mode: Int,
         maxLength: Int
     ): String {
-        val cleanTitle = title.trim()
-        val cleanBody = body.trim()
+        val cleanTitle = cleanSpeechText(title)
+        val cleanBody = cleanSpeechText(body)
         if (mode == 1) {
             return if (cleanTitle.isNotEmpty()) {
                 "$appLabel，${cleanTitle}发来消息"

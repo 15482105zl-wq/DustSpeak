@@ -64,7 +64,17 @@ import kotlin.math.sqrt
  */
 object SpeakEngine {
 
-    enum class Outcome { DONE, STOPPED, FAILED }
+    enum class Outcome {
+        DONE, STOPPED, FAILED,
+
+        /**
+         * No usable Chinese voice (setLanguage missing/not
+         * supported, or the engine never initialised). Kept apart
+         * from FAILED so the test playback can explain it and the
+         * history can name the real reason.
+         */
+        FAILED_NO_CHINESE_VOICE
+    }
 
     private class Item(
         val text: String,
@@ -290,15 +300,23 @@ object SpeakEngine {
                     if (status == TextToSpeech.SUCCESS) {
                         ttsInitAttempts = 0
                         val result = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                        if (result == TextToSpeech.LANG_MISSING_DATA ||
-                            result == TextToSpeech.LANG_NOT_SUPPORTED
-                        ) {
-                            val fallback = engine.setLanguage(Locale.CHINESE)
-                            if (fallback == TextToSpeech.LANG_MISSING_DATA ||
-                                fallback == TextToSpeech.LANG_NOT_SUPPORTED
+                        val fallback =
+                            if (result == TextToSpeech.LANG_MISSING_DATA ||
+                                result == TextToSpeech.LANG_NOT_SUPPORTED
                             ) {
-                                engine.language = Locale.getDefault()
+                                engine.setLanguage(Locale.CHINESE)
+                            } else {
+                                result
                             }
+                        if (Logic.isChineseVoiceMissing(result, fallback)) {
+                            // No Chinese voice on this phone:
+                            // speaking with the default voice would
+                            // read Chinese wrong, so fail with the
+                            // real reason. The next notification
+                            // builds a fresh engine and checks
+                            // again, in case a voice was installed.
+                            failAllNoChineseVoice()
+                            return@post
                         }
                         engine.setAudioAttributes(audioAttributes)
                         engine.setOnUtteranceProgressListener(
@@ -441,6 +459,21 @@ object SpeakEngine {
             return
         }
         ttsInitAttempts = 0
+        // The engine never initialised: same user-facing reason as
+        // a missing Chinese voice, install/enable one to fix it.
+        failAllNoChineseVoice()
+    }
+
+    /**
+     * Nothing queued can be spoken: no usable Chinese voice, or
+     * the engine never initialised. Everything waiting is reported
+     * with that reason (never a dialog from here; the test playback
+     * decides to explain, notifications just record it), and the
+     * engine is shut down so the next attempt checks afresh.
+     */
+    @Synchronized
+    private fun failAllNoChineseVoice() {
+        shutdownEngine()
         val item = current
         current = null
         currentUtteranceId = null
@@ -449,8 +482,8 @@ object SpeakEngine {
         queue.clear()
         _speakingState.value = false
         onSpeakingEnded()
-        item?.onResult(Outcome.FAILED)
-        queued.forEach { it.onResult(Outcome.FAILED) }
+        item?.onResult(Outcome.FAILED_NO_CHINESE_VOICE)
+        queued.forEach { it.onResult(Outcome.FAILED_NO_CHINESE_VOICE) }
         shutdownEngineIfIdle()
     }
 

@@ -632,6 +632,91 @@ class LogicTest {
     }
 
     @Test
+    fun cleanSpeechDropsLeadingCount() {
+        assertEquals("张三", Logic.cleanSpeechText("[3条]张三"))
+        assertEquals("张三", Logic.cleanSpeechText("[12条] 张三"))
+        assertEquals("张三", Logic.cleanSpeechText("［3条］张三"))
+        // Only at the start; a count later in the text stays.
+        assertEquals("共[3条]消息", Logic.cleanSpeechText("共[3条]消息"))
+        // Composed speech cleans title and body, original untouched
+        // (history keeps the raw title/body).
+        assertEquals(
+            "微信。张三。在吗",
+            Logic.composeSpeech("微信", "[3条]张三", "[2条]在吗", 0, 0)
+        )
+    }
+
+    @Test
+    fun cleanSpeechReadsUrlAsLink() {
+        assertEquals(
+            "看这个：链接",
+            Logic.cleanSpeechText("看这个：https://example.com/a/b?x=1")
+        )
+        assertEquals(
+            "链接",
+            Logic.cleanSpeechText("http://example.com/path")
+        )
+        // Sentence punctuation after the address is kept.
+        assertEquals(
+            "地址是链接。",
+            Logic.cleanSpeechText("地址是https://example.com/a。")
+        )
+        assertEquals(
+            "微信。张三。链接",
+            Logic.composeSpeech(
+                "微信", "张三", "https://example.com/x", 0, 0
+            )
+        )
+    }
+
+    @Test
+    fun cleanSpeechCollapsesRepeatedPunctuation() {
+        assertEquals("真的吗？", Logic.cleanSpeechText("真的吗？？？"))
+        assertEquals("好！", Logic.cleanSpeechText("好！！！"))
+        assertEquals("嗯。", Logic.cleanSpeechText("嗯。。。"))
+        // Different punctuation side by side is left alone.
+        assertEquals("什么？！", Logic.cleanSpeechText("什么？！"))
+    }
+
+    @Test
+    fun cleanSpeechDropsEmoji() {
+        assertEquals("你好", Logic.cleanSpeechText("你好😀😀"))
+        assertEquals("收到", Logic.cleanSpeechText("👍收到❤️"))
+        assertEquals("好。", Logic.cleanSpeechText("好 🎉。"))
+        assertEquals("", Logic.cleanSpeechText("😀🎉"))
+    }
+
+    @Test
+    fun cleanSpeechLeavesNormalTextAlone() {
+        assertEquals(
+            "明天下午三点在公司楼下见，带上身份证。",
+            Logic.cleanSpeechText("明天下午三点在公司楼下见，带上身份证。")
+        )
+        assertEquals(
+            "Your code is 123456.",
+            Logic.cleanSpeechText("Your code is 123456.")
+        )
+        assertEquals(
+            "微信。张三。晚上一起吃饭吗？",
+            Logic.composeSpeech("微信", "张三", "晚上一起吃饭吗？", 0, 0)
+        )
+    }
+
+    @Test
+    fun chineseVoiceMissingDecision() {
+        // Both missing/not-supported: no usable Chinese voice.
+        assertTrue(Logic.isChineseVoiceMissing(-1, -1))
+        assertTrue(Logic.isChineseVoiceMissing(-1, -2))
+        assertTrue(Logic.isChineseVoiceMissing(-2, -1))
+        assertTrue(Logic.isChineseVoiceMissing(-2, -2))
+        // Either one available (0 = available, 1/2 = country/
+        // variant available): fine.
+        assertFalse(Logic.isChineseVoiceMissing(0, -1))
+        assertFalse(Logic.isChineseVoiceMissing(-1, 0))
+        assertFalse(Logic.isChineseVoiceMissing(1, 2))
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

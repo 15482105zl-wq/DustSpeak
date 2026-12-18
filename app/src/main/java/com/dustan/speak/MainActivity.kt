@@ -318,6 +318,9 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
     // Keep-alive guide dialog, reachable from the home bottom line,
     // the all-done card and (as before) settings.
     var showKeepAlive by remember { mutableStateOf(false) }
+    // Shown only when the manual test playback finds no usable
+    // Chinese voice; notification failures never pop this up.
+    var showNoChineseVoice by remember { mutableStateOf(false) }
 
     // First completed permission guide: queue the one-time keep-alive
     // auto-pop. It fires when the all-done card closes (see the
@@ -694,7 +697,15 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
                     SpeakEngine.speak(
                         context,
                         "你好，这是 DustSpeak 的试听。来通知时，我会这样念给你听。"
-                    )
+                    ) { outcome ->
+                        if (outcome ==
+                            SpeakEngine.Outcome.FAILED_NO_CHINESE_VOICE
+                        ) {
+                            scope.launch(Dispatchers.Main) {
+                                showNoChineseVoice = true
+                            }
+                        }
+                    }
                 }
             },
             permissionGranted = permissionGranted,
@@ -734,6 +745,10 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
 
     if (showKeepAlive) {
         KeepAliveDialog(onDismiss = { showKeepAlive = false })
+    }
+
+    if (showNoChineseVoice) {
+        NoChineseVoiceDialog(onDismiss = { showNoChineseVoice = false })
     }
 
     // Update card over whichever screen is showing, so a download
@@ -785,6 +800,33 @@ private fun openNotificationAccessSettings(context: Context) {
     } catch (e: Exception) {
         context.startActivity(Intent(Settings.ACTION_SETTINGS))
     }
+}
+
+@Composable
+private fun NoChineseVoiceDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        title = { Text("中文语音", color = Ink, fontFamily = FontFamily.Serif) },
+        text = {
+            Text(
+                "手机里没有可用的中文语音，装好才能念",
+                color = Muted,
+                fontSize = 15.sp,
+                lineHeight = 22.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                openTtsSettings(context)
+            }) { Text("去开启", color = Silver) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = Silver) }
+        }
+    )
 }
 
 private fun openAppDetailsSettings(context: Context) {
@@ -2979,6 +3021,14 @@ private fun TutorialScreen(
                 buttonText = "去应用信息解除限制",
                 onButton = { openAppDetailsSettings(context) }
             )
+            Text(
+                "微信里要先开通知详情：微信 → 我 → 设置 → 新消息通知 → 通知显示消息详情。" +
+                    "不开的话，只能念‘收到一条消息’。",
+                color = Ink,
+                fontSize = 16.sp,
+                lineHeight = 25.sp
+            )
+            Spacer(Modifier.height(16.dp))
             TutorialStep(
                 number = "2",
                 title = "开启通知权限",

@@ -256,6 +256,11 @@ class SpeakService : NotificationListenerService() {
                     Prefs.updateHistoryResult(appContext, historyId, "没念完：被停下")
                 SpeakEngine.Outcome.FAILED ->
                     Prefs.updateHistoryResult(appContext, historyId, "没念成：语音引擎出错")
+                SpeakEngine.Outcome.FAILED_NO_CHINESE_VOICE ->
+                    Prefs.updateHistoryResult(
+                        appContext, historyId,
+                        "没念成：手机里没有可用的中文语音"
+                    )
             }
         }
     }
