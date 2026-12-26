@@ -1,9 +1,9 @@
 {
-  "versionName": "1.0.15",
-  "versionCode": 10015,
-  "notes": "更新增加国内镜像与下载校验；来电播报、停止、通知栏开关等稳定性修复。",
-  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.15/DustSpeak-1.0.15.apk",
+  "versionName": "1.0.16",
+  "versionCode": 10016,
+  "notes": "内部发布脚本整理，无功能变化。",
+  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.16/DustSpeak-1.0.16.apk",
   "mirrorDownloadUrl": "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk",
   "fileSize": 6677763,
-  "sha256": "a2abb8d5357193071282787980098baefa8d9f5076a7df9df9452a9bbbc2c905"
+  "sha256": "cd8e8486d30be3634a984535c2c014881b541296712180dae851af686010573a"
 }

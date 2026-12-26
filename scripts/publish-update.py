@@ -14,10 +14,17 @@ What it does, in order:
      replaces the branch wholesale; history never grows.
   3. Purge the jsDelivr cache for the mirror APK and the index.
 
+需要的环境变量：
+  GITHUB_TOKEN   GitHub 访问令牌（需要对本仓库 Contents 的读写权限），
+                 脚本优先用它直接调用 GitHub API 推送 mirror 分支。
+                 没设 GITHUB_TOKEN 时改用本机已登录的 gh CLI；
+                 两者都没有时脚本会中文提示并退出。
+                 --dry-run 和 --purge-only 不需要任何凭据。
+
 Usage (from the repo root, after building the signed APK):
-  python3 scripts/publish-update.py \
-      --apk ~/workspace/dustspeak/builds/DustSpeak-1.0.15.apk \
-      --version-name 1.0.15 --version-code 10015 \
+  GITHUB_TOKEN=<token> python3 scripts/publish-update.py \
+      --apk path/to/DustSpeak-<version>.apk \
+      --version-name <version> --version-code <code> \
       --notes "更新说明"
 
   --dry-run      only write update/index.json, touch nothing remote
@@ -34,8 +41,10 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 REPO = "15482105zl-wq/DustSpeak"
@@ -50,25 +59,62 @@ PURGE_URLS = [
     "https://purge.jsdelivr.net/gh/15482105zl-wq/DustSpeak"
     "@main/update/index.json",
 ]
-GH = [
-    "env", "PYTHONPATH=/opt/muse/skills/custom-connector-setup/bin",
-    os.path.expanduser("~/workspace/skills/github/bin/gh-api"),
-]
-
-
 def gh(method, path, body=None, ok_fail=False):
-    inp = json.dumps(body) if body is not None else None
-    r = subprocess.run(
-        GH + [method, path], input=inp,
-        capture_output=True, text=True, timeout=300,
-    )
-    if r.returncode != 0:
-        if ok_fail:
-            return None
-        print(f"FAIL {method} {path} rc={r.returncode}\n"
-              f"{r.stdout[:800]}\n{r.stderr[:800]}", file=sys.stderr)
-        sys.exit(1)
-    return json.loads(r.stdout) if r.stdout.strip() else {}
+    """Call the GitHub API.
+
+    Preferred: GITHUB_TOKEN env var, direct HTTPS call.
+    Fallback: the gh CLI if installed and logged in.
+    Neither available: clear Chinese message and exit.
+    """
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            f"https://api.github.com{path}", data=data, method=method,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "Content-Type": "application/json",
+                "User-Agent": "DustSpeak-publish",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                text = resp.read().decode("utf-8", "ignore")
+            return json.loads(text) if text.strip() else {}
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "ignore")[:800]
+            if ok_fail:
+                return None
+            print(f"失败 {method} {path} HTTP {e.code}\n{detail}",
+                  file=sys.stderr)
+            sys.exit(1)
+        except urllib.error.URLError as e:
+            if ok_fail:
+                return None
+            print(f"失败 {method} {path} 网络错误：{e}", file=sys.stderr)
+            sys.exit(1)
+    gh_cli = shutil.which("gh")
+    if gh_cli:
+        cmd = [gh_cli, "api", "--method", method, path.lstrip("/")]
+        inp = None
+        if body is not None:
+            cmd += ["--input", "-"]
+            inp = json.dumps(body)
+        r = subprocess.run(cmd, input=inp, capture_output=True,
+                           text=True, timeout=300)
+        if r.returncode != 0:
+            if ok_fail:
+                return None
+            print(f"失败 {method} {path} rc={r.returncode}\n"
+                  f"{r.stdout[:800]}\n{r.stderr[:800]}", file=sys.stderr)
+            sys.exit(1)
+        return json.loads(r.stdout) if r.stdout.strip() else {}
+    print("缺少 GitHub 凭据：请先设置环境变量 GITHUB_TOKEN"
+          "（需要对本仓库 Contents 的读写权限），"
+          "或安装并登录 gh CLI 后再运行。", file=sys.stderr)
+    sys.exit(1)
 
 
 def purge():
