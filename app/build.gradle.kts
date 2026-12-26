@@ -25,8 +25,8 @@ android {
         applicationId = "com.dustan.speak"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10014
-        versionName = "1.0.14"
+        versionCode = 10015
+        versionName = "1.0.15"
     }
 
     signingConfigs {
@@ -67,6 +67,9 @@ android {
     }
     buildFeatures {
         compose = true
+        // UpdateChecker reads VERSION_NAME / VERSION_CODE from
+        // here instead of a hard-coded fallback string.
+        buildConfig = true
     }
     packaging {
         resources {

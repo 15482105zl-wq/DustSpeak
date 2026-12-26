@@ -501,6 +501,126 @@ object Logic {
     fun isNewerVersion(remote: String, current: String): Boolean =
         compareVersions(remote, current) > 0
 
+    // ---- In-app update: mirror, verification, version ----
+
+    /**
+     * True when the update index / release describes a newer build.
+     * A positive remote versionCode is authoritative (it is what
+     * Android itself compares on install); without one, fall back
+     * to comparing version names.
+     */
+    fun isNewerUpdate(
+        remoteVersionCode: Long,
+        remoteVersionName: String,
+        currentVersionCode: Long,
+        currentVersionName: String
+    ): Boolean =
+        if (remoteVersionCode > 0 && currentVersionCode > 0) {
+            remoteVersionCode > currentVersionCode
+        } else {
+            isNewerVersion(remoteVersionName, currentVersionName)
+        }
+
+    /** Download addresses in try order: domestic mirror first,
+     *  GitHub as the fallback. Blanks and duplicates dropped. */
+    fun downloadCandidates(mirrorUrl: String?, githubUrl: String?): List<String> =
+        listOfNotNull(mirrorUrl, githubUrl)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    /**
+     * Try each download address in order until one succeeds
+     * (downloaded AND verified). A mirror failure or a hash
+     * mismatch falls through to the next address; null when every
+     * address failed. [attempt] returns the finished result, or
+     * null to move on to the next address.
+     */
+    fun <T> firstSuccessfulDownload(
+        candidates: List<String>,
+        attempt: (String) -> T?
+    ): T? {
+        for (url in candidates) {
+            val result = attempt(url)
+            if (result != null) return result
+        }
+        return null
+    }
+
+    /** "sha256:abc..." (GitHub asset digest) -> "abc..."; null when
+     *  the digest is absent or not a sha256 digest. */
+    fun parseSha256Digest(digest: String?): String? {
+        val value = digest?.trim().orEmpty()
+        if (!value.startsWith("sha256:", ignoreCase = true)) return null
+        val hex = value.substringAfter(':').trim().lowercase()
+        return hex.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    }
+
+    /**
+     * A downloaded update may be handed to the installer only when
+     * it checks out: with an expected sha256, the size (when known)
+     * and the hash must both match exactly; without one, fall back
+     * to the old PK zip-header check. An empty file never passes.
+     */
+    fun verifyDownload(
+        actualSize: Long,
+        expectedSize: Long,
+        actualSha256: String?,
+        expectedSha256: String?,
+        pkHeaderOk: Boolean
+    ): Boolean {
+        if (actualSize <= 0) return false
+        val expected = expectedSha256?.trim()?.lowercase().orEmpty()
+        if (expected.isEmpty()) return pkHeaderOk
+        if (expectedSize > 0 && actualSize != expectedSize) return false
+        return actualSha256?.trim()?.lowercase() == expected
+    }
+
+    // ---- Announced incoming calls ----
+
+    /** An announced call key blocks re-announcing for this long;
+     *  after that, a missed onNotificationRemoved cannot silence
+     *  a later call that reuses the key. */
+    const val ANNOUNCED_CALL_TTL_MS = 2L * 60 * 1000
+
+    /** True when [key] was announced recently enough to still
+     *  count as the same incoming call. */
+    fun isCallAnnounced(
+        announcedAt: Map<String, Long>,
+        key: String,
+        now: Long,
+        ttlMs: Long = ANNOUNCED_CALL_TTL_MS
+    ): Boolean {
+        val at = announcedAt[key] ?: return false
+        return now - at in 0 until ttlMs
+    }
+
+    /**
+     * Keep only announced keys that are still active notifications
+     * and not expired. Run when the listener (re)connects, so keys
+     * from calls that ended while disconnected are forgotten.
+     */
+    fun pruneAnnouncedCallKeys(
+        announcedAt: Map<String, Long>,
+        activeKeys: Set<String>,
+        now: Long,
+        ttlMs: Long = ANNOUNCED_CALL_TTL_MS
+    ): Map<String, Long> = announcedAt.filter { (key, at) ->
+        key in activeKeys && now - at in 0 until ttlMs
+    }
+
+    // ---- Stopping speech ----
+
+    /**
+     * Pop only the queue head (the item that would speak next),
+     * leaving everything queued behind it untouched. Used when
+     * stopping while the engine is rebuilding and nothing is
+     * current yet: one tap / volume press / shake stops one item,
+     * never the whole queue.
+     */
+    fun <T> popQueueHead(queue: ArrayDeque<T>): T? =
+        if (queue.isEmpty()) null else queue.removeFirst()
+
     /** Inputs for one notification decision. */
     data class Input(
         val masterEnabled: Boolean,

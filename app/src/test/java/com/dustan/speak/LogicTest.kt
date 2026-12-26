@@ -756,6 +756,118 @@ class LogicTest {
     }
 
     @Test
+    fun updateVersionComparison() {
+        // versionCode is authoritative when both sides have one.
+        assertTrue(Logic.isNewerUpdate(10015, "1.0.15", 10014, "1.0.14"))
+        assertFalse(Logic.isNewerUpdate(10014, "1.0.14", 10014, "1.0.14"))
+        assertFalse(Logic.isNewerUpdate(10013, "9.9.9", 10014, "1.0.14"))
+        // No remote code (GitHub API path): compare names.
+        assertTrue(Logic.isNewerUpdate(0, "1.0.15", 10014, "1.0.14"))
+        assertFalse(Logic.isNewerUpdate(0, "1.0.14", 10014, "1.0.14"))
+        assertFalse(Logic.isNewerUpdate(0, "1.0.13", 10014, "1.0.14"))
+    }
+
+    @Test
+    fun downloadHashVerification() {
+        val sha = "a".repeat(64)
+        // Exact size + hash passes; either one off fails.
+        assertTrue(Logic.verifyDownload(100, 100, sha, sha, pkHeaderOk = true))
+        assertTrue(Logic.verifyDownload(100, 100, sha.uppercase(), sha, pkHeaderOk = false))
+        assertFalse(Logic.verifyDownload(99, 100, sha, sha, pkHeaderOk = true))
+        assertFalse(Logic.verifyDownload(100, 100, "b".repeat(64), sha, pkHeaderOk = true))
+        assertFalse(Logic.verifyDownload(100, 100, null, sha, pkHeaderOk = true))
+        // Unknown expected size: hash alone decides.
+        assertTrue(Logic.verifyDownload(100, 0, sha, sha, pkHeaderOk = false))
+        // No hash known at all: old PK-header fallback.
+        assertTrue(Logic.verifyDownload(100, 0, null, null, pkHeaderOk = true))
+        assertFalse(Logic.verifyDownload(100, 0, null, null, pkHeaderOk = false))
+        assertFalse(Logic.verifyDownload(0, 0, null, null, pkHeaderOk = true))
+        // GitHub asset digest parsing.
+        assertEquals(sha, Logic.parseSha256Digest("sha256:$sha"))
+        assertEquals(sha, Logic.parseSha256Digest("SHA256:${sha.uppercase()}"))
+        assertNull(Logic.parseSha256Digest(null))
+        assertNull(Logic.parseSha256Digest(""))
+        assertNull(Logic.parseSha256Digest("md5:$sha"))
+        assertNull(Logic.parseSha256Digest("sha256:xyz"))
+    }
+
+    @Test
+    fun mirrorFirstThenGithubFallback() {
+        val mirror = "https://cdn.jsdelivr.net/gh/x/y@mirror/dustspeak.apk"
+        val github = "https://github.com/x/y/releases/download/v1/DustSpeak.apk"
+        assertEquals(
+            listOf(mirror, github),
+            Logic.downloadCandidates(mirror, github)
+        )
+        assertEquals(listOf(github), Logic.downloadCandidates("", github))
+        assertEquals(listOf(github), Logic.downloadCandidates(null, github))
+        assertEquals(listOf(mirror), Logic.downloadCandidates(mirror, mirror))
+        // Mirror fails (or hash mismatches): GitHub is tried next.
+        val tried = mutableListOf<String>()
+        val result = Logic.firstSuccessfulDownload(
+            Logic.downloadCandidates(mirror, github)
+        ) { url ->
+            tried += url
+            if (url == github) "apk" else null
+        }
+        assertEquals("apk", result)
+        assertEquals(listOf(mirror, github), tried)
+        // Mirror works: GitHub is never touched.
+        val tried2 = mutableListOf<String>()
+        assertEquals(
+            "apk",
+            Logic.firstSuccessfulDownload(
+                Logic.downloadCandidates(mirror, github)
+            ) { url -> tried2 += url; "apk" }
+        )
+        assertEquals(listOf(mirror), tried2)
+        // Everything fails: null, nothing handed to the installer.
+        assertNull(
+            Logic.firstSuccessfulDownload(
+                Logic.downloadCandidates(mirror, github)
+            ) { null }
+        )
+    }
+
+    @Test
+    fun announcedCallKeysExpireAndPrune() {
+        val now = 1_000_000L
+        val ttl = Logic.ANNOUNCED_CALL_TTL_MS
+        val announced = mapOf(
+            "fresh" to now - 1_000,
+            "stale" to now - ttl,
+            "gone" to now - 1_000
+        )
+        assertTrue(Logic.isCallAnnounced(announced, "fresh", now))
+        // Exactly at the TTL the key no longer blocks.
+        assertFalse(Logic.isCallAnnounced(announced, "stale", now))
+        assertFalse(Logic.isCallAnnounced(announced, "never", now))
+        // Reconnect prune: only still-active, unexpired keys stay.
+        assertEquals(
+            mapOf("fresh" to now - 1_000),
+            Logic.pruneAnnouncedCallKeys(
+                announced, setOf("fresh", "stale"), now
+            )
+        )
+        assertEquals(
+            emptyMap<String, Long>(),
+            Logic.pruneAnnouncedCallKeys(announced, emptySet(), now)
+        )
+    }
+
+    @Test
+    fun stopCurrentWhileRebuildingPopsOnlyQueueHead() {
+        val queue = ArrayDeque(listOf("first", "second", "third"))
+        assertEquals("first", Logic.popQueueHead(queue))
+        // Everything behind the head stays queued, in order.
+        assertEquals(listOf("second", "third"), queue.toList())
+        assertEquals("second", Logic.popQueueHead(queue))
+        assertEquals("third", Logic.popQueueHead(queue))
+        assertNull(Logic.popQueueHead(queue))
+        assertTrue(queue.isEmpty())
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))

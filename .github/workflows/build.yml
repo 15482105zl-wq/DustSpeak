@@ -1,5 +1,8 @@
 name: Build
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -15,11 +18,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: 'gradle'
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
       - name: Lint
         run: ./gradlew lintDebug
         continue-on-error: true
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DustSpeak-lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
       - name: Build debug APK
         run: ./gradlew assembleDebug
       - name: Upload APK

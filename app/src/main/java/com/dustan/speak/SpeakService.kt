@@ -40,11 +40,24 @@ class SpeakService : NotificationListenerService() {
         instance = this
         rebindAttempts = 0
         isConnected = true
+        // Calls that ended while disconnected are forgotten, so
+        // their keys cannot block a later announcement.
+        runCatching {
+            val activeKeys = activeNotifications
+                ?.map { it.key }?.toSet() ?: emptySet()
+            val pruned = Logic.pruneAnnouncedCallKeys(
+                announcedCallKeys, activeKeys, System.currentTimeMillis()
+            )
+            announcedCallKeys.clear()
+            announcedCallKeys.putAll(pruned)
+        }
         // 通知栏开关开着就恢复前台通知（开机、更新、重连后都走这里）。
-        NotificationSwitch.refresh(this)
+        // A failure here must never break the listener itself.
+        runCatching { NotificationSwitch.refresh(this) }
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
         isConnected = false
         super.onDestroy()
@@ -91,15 +104,19 @@ class SpeakService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         isConnected = false
+        // Nothing announced before the disconnect may block a call
+        // after the rebind.
+        announcedCallKeys.clear()
         // The system or a vendor ROM dropped the binding. Ask for a
         // rebind instead of sitting silently "enabled" but deaf;
         // back off so a permanently revoked grant cannot loop.
         if (rebindAttempts >= MAX_REBIND_ATTEMPTS) return
         rebindAttempts += 1
         val delay = REBIND_BASE_DELAY_MS * rebindAttempts
+        val appContext = applicationContext
         handler.postDelayed({
             try {
-                requestRebind(ComponentName(this, SpeakService::class.java))
+                requestRebind(ComponentName(appContext, SpeakService::class.java))
             } catch (e: Exception) {
                 // Access revoked in the meantime; the guide dialog in
                 // the app is the way back.
@@ -108,10 +125,8 @@ class SpeakService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        // 有新通知时清理一次：最近通知只保留 24 小时，超时的
-        // 从存储里真正删掉（只清理时间，不读未勾选应用的内容）。
-        Prefs.pruneOldRecords(this)
         val notification = sbn?.notification ?: return
+        val extras = notification.extras ?: return
         val packageName = sbn.packageName ?: return
         if (packageName == this.packageName) return
 
@@ -119,13 +134,26 @@ class SpeakService : NotificationListenerService() {
         // notification content is never stored in the history.
         if (packageName !in Prefs.selectedApps(this)) return
 
+        // 有新通知时清理：最近通知只保留 24 小时，超时的从存储
+        // 里真正删掉。只在勾选应用的通知后做，且十分钟最多一次，
+        // 不让每条通知都去扫一遍存储。
+        val pruneNow = System.currentTimeMillis()
+        if (pruneNow - lastPruneAt >= PRUNE_INTERVAL_MS) {
+            lastPruneAt = pruneNow
+            Prefs.pruneOldRecords(this)
+        }
+
         val isCallNotification = Logic.isCallCategory(notification.category)
         // One announcement per incoming call: the same call
         // notification is reposted as it updates (timer, buttons),
         // and those updates must not announce again. The key is
         // remembered once an announcement is accepted and forgotten
         // when the notification goes away.
-        if (isCallNotification && sbn.key in announcedCallKeys) return
+        if (isCallNotification &&
+            Logic.isCallAnnounced(
+                announcedCallKeys, sbn.key, System.currentTimeMillis()
+            )
+        ) return
 
         val appLabel = appLabel(packageName)
         val (title, body) = extractText(notification)
@@ -170,7 +198,6 @@ class SpeakService : NotificationListenerService() {
         val isRepeat = Logic.isRepeat(
             hash, Prefs.spokenRecords(this), now, Logic.REPEAT_WINDOW_MS
         ) || SpeakEngine.isActiveHash(hash)
-        val extras = notification.extras
         val hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
         val isProgressLike = Logic.isProgressLike(
             isOngoing = sbn.isOngoing,
@@ -223,7 +250,7 @@ class SpeakService : NotificationListenerService() {
 
         val speech = if (isCallNotification) {
             // Announce who is calling, once, whatever the read mode.
-            announcedCallKeys += sbn.key
+            announcedCallKeys[sbn.key] = System.currentTimeMillis()
             Logic.composeCallSpeech(appLabel, title, body)
         } else {
             Logic.composeSpeech(
@@ -303,7 +330,7 @@ class SpeakService : NotificationListenerService() {
      * messaging style with per-message sender and text.
      */
     private fun extractText(notification: Notification): Pair<String, String> {
-        val extras = notification.extras
+        val extras = notification.extras ?: return "" to ""
         var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?.trim().orEmpty()
         var body = ""
@@ -356,14 +383,23 @@ class SpeakService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         // The call is over (answered, rejected or missed); a later
         // call reusing this key may announce again.
-        if (sbn != null) announcedCallKeys -= sbn.key
+        if (sbn != null) announcedCallKeys.remove(sbn.key)
     }
 
     companion object {
-        /** Keys of call notifications already announced, so reposts
-         *  of the same incoming call never announce twice. */
-        private val announcedCallKeys: MutableSet<String> =
-            java.util.Collections.synchronizedSet(mutableSetOf())
+        /** Keys of call notifications already announced (key ->
+         *  when), so reposts of the same incoming call never
+         *  announce twice. Entries expire after
+         *  [Logic.ANNOUNCED_CALL_TTL_MS] and are pruned on
+         *  reconnect, so a missed removal cannot block later
+         *  calls forever. */
+        private val announcedCallKeys: MutableMap<String, Long> =
+            java.util.Collections.synchronizedMap(mutableMapOf())
+
+        /** Last 24-hour history prune, throttled to 10 minutes. */
+        @Volatile
+        private var lastPruneAt = 0L
+        private const val PRUNE_INTERVAL_MS = 10L * 60 * 1000
 
         private const val MAX_REBIND_ATTEMPTS = 5
         private const val REBIND_BASE_DELAY_MS = 2_000L

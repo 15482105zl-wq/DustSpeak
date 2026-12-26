@@ -81,9 +81,10 @@
             android:name=".ToggleMasterReceiver"
             android:exported="false" />
 
+        <!-- System broadcasts only; nothing else may trigger it. -->
         <receiver
             android:name=".BootReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
