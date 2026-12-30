@@ -872,11 +872,104 @@ class LogicTest {
     }
 
     @Test
+    fun openAppFormalVersionAndAssetPick() {
+        assertTrue(Logic.isFormalVersion("1.7.20"))
+        assertTrue(Logic.isFormalVersion("2.0.60"))
+        assertFalse(Logic.isFormalVersion("1.7.20-beta"))
+        assertFalse(Logic.isFormalVersion("v1.7.20"))
+        assertFalse(Logic.isFormalVersion(""))
+        assertFalse(Logic.isFormalVersion(null))
+        // Own name + arm64 wins; non-apk assets never picked.
+        assertEquals(
+            "DustOra-2.0.60-arm64-v8a.apk",
+            Logic.pickOpenAppAsset(
+                listOf(
+                    "notes.txt", "other.apk",
+                    "DustOra-2.0.60-arm64-v8a.apk", "DustOra-2.0.60.apk"
+                ),
+                "DustOra"
+            )
+        )
+        assertEquals(
+            "dustskip-v1.7.20.apk",
+            Logic.pickOpenAppAsset(listOf("dustskip-v1.7.20.apk"), "DustSkip")
+        )
+        assertNull(Logic.pickOpenAppAsset(listOf("a.zip"), "DustGo"))
+        assertNull(Logic.pickOpenAppAsset(emptyList(), "DustGo"))
+    }
+
+    @Test
     fun themeModeResolution() {
         assertTrue(Logic.resolveDarkTheme(0, systemDark = true))
         assertFalse(Logic.resolveDarkTheme(0, systemDark = false))
         assertFalse(Logic.resolveDarkTheme(1, systemDark = true))
         assertTrue(Logic.resolveDarkTheme(2, systemDark = false))
         assertTrue(Logic.resolveDarkTheme(9, systemDark = true))
+    }
+
+    @Test
+    fun openAppPackageGateAndStrictLatest() {
+        val pinned = setOf("a33024ce21dbac49fc7c23da9f1c7d1fbde188770b3bf24be6311c056fc6770e")
+        assertTrue(
+            Logic.verifyOpenAppPackage(
+                "com.dustan.skipread", "1.7.20",
+                "com.dustan.skipread", "1.7.20",
+                listOf("A33024CE21DBAC49FC7C23DA9F1C7D1FBDE188770B3BF24BE6311C056FC6770E"),
+                pinned
+            )
+        )
+        // Wrong package, wrong version, wrong or empty signer: no.
+        assertFalse(Logic.verifyOpenAppPackage(
+            "com.dustan.skipread", "1.7.20", "com.evil", "1.7.20",
+            pinned.toList(), pinned))
+        assertFalse(Logic.verifyOpenAppPackage(
+            "com.dustan.skipread", "1.7.20",
+            "com.dustan.skipread", "1.7.19", pinned.toList(), pinned))
+        assertFalse(Logic.verifyOpenAppPackage(
+            "com.dustan.skipread", "1.7.20",
+            "com.dustan.skipread", "1.7.20", listOf("00"), pinned))
+        assertFalse(Logic.verifyOpenAppPackage(
+            "com.dustan.skipread", "1.7.20",
+            "com.dustan.skipread", "1.7.20", emptyList(), pinned))
+        // Strict asset address: owner, repo, tag, name all exact.
+        assertTrue(Logic.isStrictReleaseAssetUrl(
+            "https://github.com/15482105zl-wq/DustSkip/releases/download/v1.7.20/dustskip-v1.7.20.apk",
+            "DustSkip", "v1.7.20", "dustskip-v1.7.20.apk"))
+        assertFalse(Logic.isStrictReleaseAssetUrl(
+            "https://github.com/evil/DustSkip/releases/download/v1.7.20/dustskip-v1.7.20.apk",
+            "DustSkip", "v1.7.20", "dustskip-v1.7.20.apk"))
+        assertFalse(Logic.isStrictReleaseAssetUrl(
+            "https://github.com/15482105zl-wq/DustSkip/releases/download/v1.7.19/dustskip-v1.7.20.apk",
+            "DustSkip", "v1.7.20", "dustskip-v1.7.20.apk"))
+        // Test assets and other-version assets are never picked.
+        assertNull(Logic.pickOpenAppAsset(
+            listOf("dustskip-v1.7.20-test1.apk"), "DustSkip", "1.7.20"))
+        assertNull(Logic.pickOpenAppAsset(
+            listOf("dustskip-v1.7.19.apk"), "DustSkip", "1.7.20"))
+        assertEquals(
+            "dustskip-v1.7.20.apk",
+            Logic.pickOpenAppAsset(
+                listOf("dustskip-v1.7.20-test1.apk", "dustskip-v1.7.20.apk"),
+                "DustSkip", "1.7.20"))
+    }
+
+    @Test
+    fun openAppCacheCleanupSelection() {
+        val clean = Logic.openAppCacheToClean(
+            listOf(
+                "DustSkip-1.7.20.apk", "DustSkip-1.7.19.apk",
+                "DustSkip-1.7.20.apk.part", "DustGo-1.0.28.apk.part",
+                "DustGo-1.0.28.apk", "other.txt"
+            ),
+            keepNames = setOf("DustSkip-1.7.20.apk", "DustGo-1.0.28.apk"),
+            appPrefixes = listOf("DustSkip", "DustGo", "DustOra")
+        )
+        assertEquals(
+            listOf(
+                "DustSkip-1.7.19.apk", "DustSkip-1.7.20.apk.part",
+                "DustGo-1.0.28.apk.part"
+            ),
+            clean
+        )
     }
 }

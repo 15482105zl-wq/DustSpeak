@@ -106,6 +106,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -371,20 +374,32 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
     var downloadProgress by remember { mutableStateOf(-1) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var downloadCancelled by remember { mutableStateOf(AtomicBoolean(false)) }
+    var downloadHandle by remember { mutableStateOf<UpdateChecker.DownloadHandle?>(null) }
     var downloadedFile by remember { mutableStateOf<File?>(null) }
 
     fun startDownload(info: UpdateChecker.ReleaseInfo) {
         val cancelled = AtomicBoolean(false)
         downloadCancelled = cancelled
+        val handle = UpdateChecker.DownloadHandle()
+        downloadHandle = handle
         downloadProgress = -1
         updatePhase = UpdatePhase.DOWNLOADING
         downloadJob = scope.launch {
             val file = withContext(Dispatchers.IO) {
+                val job = currentCoroutineContext()[Job]
                 UpdateChecker.download(
                     context,
                     info,
-                    onProgress = { downloadProgress = it },
-                    shouldContinue = { !cancelled.get() }
+                    onProgress = { p ->
+                        if (!cancelled.get()) downloadProgress = p
+                    },
+                    shouldContinue = {
+                        !cancelled.get() && job?.isActive != false
+                    },
+                    handle = handle,
+                    expectedPkg = "com.dustan.speak",
+                    expectedVersion = info.version,
+                    pinnedCerts = UpdateChecker.ownCerts()
                 )
             }
             if (cancelled.get()) return@launch
@@ -776,6 +791,7 @@ private fun DustSpeakApp(themeMode: Int, onThemeMode: (Int) -> Unit) {
             },
             onCancelDownload = {
                 downloadCancelled.set(true)
+                downloadHandle?.cancel()
                 downloadJob?.cancel()
                 updatePhase = null
             },
@@ -2620,6 +2636,12 @@ private fun SettingsScreen(
                 value = "",
                 onClick = onOpenAbout
             )
+            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
+                title = "我们的开源应用",
+                subtitle = "DustSkip · DustGo · DustOra 免费开源",
+                value = "",
+                onClick = { dialog = "openApps" }
+            )
             Spacer(Modifier.height(36.dp))
         }
     }
@@ -2687,6 +2709,8 @@ private fun SettingsScreen(
 
         "keepAlive" -> KeepAliveDialog(onDismiss = { dialog = null })
 
+        "openApps" -> OpenAppsDialog(onDismiss = { dialog = null })
+
         "quietTime" -> QuietTimeDialog(
             startMinute = quietStart,
             endMinute = quietEnd,
@@ -2730,6 +2754,404 @@ private fun openTtsSettings(context: Context) {
         } catch (e: Exception) {
             // Try the next candidate.
         }
+    }
+}
+
+/** Per-app state inside the 我们的开源应用 dialog. */
+private data class OpenAppUiState(
+    val checking: Boolean = true,
+    val latest: OpenApps.Latest? = null,
+    val latestUnknown: Boolean = false,
+    val installedVersion: String? = null,
+    val downloading: Boolean = false,
+    val progress: Int = -1,
+    val readyFile: java.io.File? = null,
+    val message: String = ""
+)
+
+/**
+ * 我们的开源应用: one card per sibling app, formal introduction,
+ * latest formal version resolved dynamically (never hardcoded;
+ * unconfirmed is said plainly), download in-app with progress,
+ * verified before the installer, cancel/failure/retry covered.
+ * Closing the dialog cancels any download still running.
+ */
+@Composable
+private fun OpenAppsDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var states by remember {
+        mutableStateOf(OpenApps.APPS.associate { it.id to OpenAppUiState() })
+    }
+    val handles = remember {
+        mutableMapOf<String, UpdateChecker.DownloadHandle>()
+    }
+    val jobs = remember { mutableMapOf<String, Job>() }
+    // Generation per app: progress/completion callbacks from a
+    // cancelled download carry an old generation and are dropped,
+    // so they cannot revive a cancelled state.
+    val generations = remember { mutableMapOf<String, Int>() }
+
+    fun update(id: String, change: (OpenAppUiState) -> OpenAppUiState) {
+        states = states + (id to change(states[id] ?: OpenAppUiState()))
+    }
+
+    fun installedVersion(pkg: String): String? = try {
+        context.packageManager.getPackageInfo(pkg, 0).versionName
+    } catch (e: Exception) {
+        null
+    }
+
+    fun checkLatest(app: OpenApps.OpenApp) {
+        if (states[app.id]?.downloading == true) return
+        update(app.id) {
+            it.copy(
+                checking = true, latestUnknown = false, message = "",
+                installedVersion = installedVersion(app.pkg)
+            )
+        }
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                OpenApps.fetchLatest(app)
+            }
+            // Clean other-version packages, then a cached current
+            // package is reused only after the full check (size,
+            // sha256, package, version, pinned signer).
+            var ready: java.io.File? = null
+            if (latest != null) {
+                ready = withContext(Dispatchers.IO) {
+                    val fileName = "${app.repo}-${latest.version}.apk"
+                    UpdateChecker.cleanOpenAppsCache(
+                        context, setOf(fileName), listOf(app.repo)
+                    )
+                    val cached = java.io.File(
+                        java.io.File(context.cacheDir, "openapps"), fileName
+                    )
+                    val info = UpdateChecker.ReleaseInfo(
+                        version = latest.version, notes = "",
+                        apkUrl = latest.apkUrl,
+                        fileSize = latest.fileSize,
+                        sha256 = latest.sha256
+                    )
+                    if (cached.exists() && UpdateChecker.verifyFileFull(
+                            context, cached, info,
+                            app.pkg, latest.version, app.certSha256
+                        )
+                    ) {
+                        cached
+                    } else {
+                        if (cached.exists()) cached.delete()
+                        null
+                    }
+                }
+            }
+            update(app.id) {
+                it.copy(
+                    checking = false,
+                    latest = latest,
+                    latestUnknown = latest == null,
+                    installedVersion = installedVersion(app.pkg),
+                    readyFile = ready ?: it.readyFile
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        // Opening the dialog clears residual .part files and old
+        // packages, skipping anything being downloaded; current
+        // caches stay for the full-check reuse below.
+        withContext(Dispatchers.IO) {
+            val dir = java.io.File(context.cacheDir, "openapps")
+            val keep = dir.listFiles()
+                ?.filter { it.name.endsWith(".apk", ignoreCase = true) }
+                ?.map { it.name }?.toSet() ?: emptySet()
+            UpdateChecker.cleanOpenAppsCache(context, keep)
+        }
+        OpenApps.APPS.forEach { checkLatest(it) }
+    }
+
+    fun cancelDownload(app: OpenApps.OpenApp) {
+        generations[app.id] = (generations[app.id] ?: 0) + 1
+        handles[app.id]?.cancel()
+        jobs[app.id]?.cancel()
+        update(app.id) {
+            it.copy(
+                downloading = false, progress = -1,
+                message = "已取消下载。"
+            )
+        }
+    }
+
+    fun cancelAllDownloads() {
+        OpenApps.APPS.forEach { app ->
+            generations[app.id] = (generations[app.id] ?: 0) + 1
+            handles[app.id]?.cancel()
+            jobs[app.id]?.cancel()
+        }
+    }
+
+    fun installReady(app: OpenApps.OpenApp, ready: java.io.File? = null) {
+        val file = ready ?: states[app.id]?.readyFile ?: return
+        if (!file.exists()) {
+            update(app.id) {
+                it.copy(readyFile = null, message = "下载文件不见了，重新下载吧。")
+            }
+            return
+        }
+        // Same full check right before the installer: size,
+        // sha256, package name, version name, pinned signer.
+        val latest = states[app.id]?.latest
+        if (latest == null) {
+            update(app.id) {
+                it.copy(message = "未能确认最新版，检查网络后重试。")
+            }
+            return
+        }
+        val info = UpdateChecker.ReleaseInfo(
+            version = latest.version, notes = "",
+            apkUrl = latest.apkUrl,
+            fileSize = latest.fileSize, sha256 = latest.sha256
+        )
+        if (!UpdateChecker.verifyFileFull(
+                context, file, info,
+                app.pkg, latest.version, app.certSha256
+            )
+        ) {
+            file.delete()
+            update(app.id) {
+                it.copy(
+                    readyFile = null,
+                    message = "下载文件校验没通过，已删掉，重新下载吧。"
+                )
+            }
+            return
+        }
+        if (!UpdateChecker.canInstall(context)) {
+            update(app.id) {
+                it.copy(message = "先允许 DustSpeak 安装应用，回来点「继续安装」。")
+            }
+            UpdateChecker.openInstallPermissionSettings(context)
+            return
+        }
+        if (!UpdateChecker.install(context, file)) {
+            update(app.id) { it.copy(message = "没能打开安装，稍后再试。") }
+        }
+    }
+
+    fun startDownload(app: OpenApps.OpenApp) {
+        val state = states[app.id] ?: return
+        val latest = state.latest ?: return
+        if (state.downloading) return // repeat taps do nothing
+        val generation = (generations[app.id] ?: 0) + 1
+        generations[app.id] = generation
+        val handle = UpdateChecker.DownloadHandle()
+        handles[app.id] = handle
+        update(app.id) {
+            it.copy(downloading = true, progress = 0, readyFile = null, message = "")
+        }
+        jobs[app.id] = scope.launch {
+            val info = UpdateChecker.ReleaseInfo(
+                version = latest.version,
+                notes = "",
+                apkUrl = latest.apkUrl,
+                fileSize = latest.fileSize,
+                sha256 = latest.sha256
+            )
+            val file = withContext(Dispatchers.IO) {
+                val job = currentCoroutineContext()[Job]
+                UpdateChecker.download(
+                    context, info,
+                    onProgress = { p ->
+                        scope.launch(Dispatchers.Main) {
+                            // Dropped when cancelled meanwhile:
+                            // progress never revives the state.
+                            if (generations[app.id] == generation &&
+                                states[app.id]?.downloading == true
+                            ) {
+                                update(app.id) { it.copy(progress = p) }
+                            }
+                        }
+                    },
+                    shouldContinue = {
+                        !handle.cancelled.get() && job?.isActive != false
+                    },
+                    dirName = "openapps",
+                    fileName = "${app.repo}-${latest.version}.apk",
+                    handle = handle,
+                    expectedPkg = app.pkg,
+                    expectedVersion = latest.version,
+                    pinnedCerts = app.certSha256
+                )
+            }
+            // Cancelled (or superseded) while downloading: the
+            // cancel path already set the state, leave it alone.
+            if (generations[app.id] != generation) return@launch
+            val cancelled = handle.cancelled.get()
+            update(app.id) {
+                it.copy(
+                    downloading = false,
+                    progress = -1,
+                    readyFile = file,
+                    message = when {
+                        file != null -> "下载好了，点「继续安装」。"
+                        cancelled -> "已取消下载。"
+                        else -> "下载没成功，检查网络再试一次。"
+                    }
+                )
+            }
+            if (file != null) installReady(app, file)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            cancelAllDownloads()
+            onDismiss()
+        },
+        containerColor = Panel,
+        title = {
+            Text("我们的开源应用", color = Ink, fontFamily = FontFamily.Serif)
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "源代码在 GitHub 公开，无广告、无内购。",
+                    color = Muted, fontSize = 13.sp
+                )
+                OpenApps.APPS.forEach { app ->
+                    val state = states[app.id] ?: OpenAppUiState()
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(InnerCircle)
+                            .border(1.dp, BorderStrong, RoundedCornerShape(18.dp))
+                            .padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                app.name, color = Ink, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("开源项目", color = Silver, fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            app.desc, color = Muted, fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            when {
+                                state.checking -> "正在确认最新版…"
+                                state.latestUnknown ->
+                                    "未能确认最新版，检查网络后重试。"
+                                state.installedVersion != null &&
+                                    state.latest != null &&
+                                    !Logic.isNewerVersion(
+                                        state.latest.version,
+                                        state.installedVersion
+                                    ) ->
+                                    "已安装 ${state.installedVersion}，已是最新版。"
+                                state.installedVersion != null ->
+                                    "已安装 ${state.installedVersion}，" +
+                                        "最新版 ${state.latest?.version ?: ""}。"
+                                else -> "最新版 ${state.latest?.version ?: ""}。"
+                            },
+                            color = Silver, fontSize = 13.sp
+                        )
+                        if (state.downloading) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(SwitchOffTrack)
+                            ) {
+                                if (state.progress >= 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(state.progress / 100f)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(Silver)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                if (state.progress >= 0) {
+                                    "正在下载 ${state.progress}%"
+                                } else {
+                                    "正在下载，请稍等…"
+                                },
+                                color = Muted, fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row {
+                            when {
+                                state.downloading -> OpenAppPill("取消下载") {
+                                    cancelDownload(app)
+                                }
+                                state.readyFile != null -> {
+                                    OpenAppPill("继续安装") { installReady(app) }
+                                    Spacer(Modifier.width(10.dp))
+                                    OpenAppPill("重新下载") { startDownload(app) }
+                                }
+                                state.checking -> OpenAppPill("确认中…") {}
+                                state.latestUnknown -> OpenAppPill("重试") {
+                                    checkLatest(app)
+                                }
+                                state.installedVersion != null &&
+                                    state.latest != null &&
+                                    !Logic.isNewerVersion(
+                                        state.latest.version,
+                                        state.installedVersion
+                                    ) -> OpenAppPill("重新下载") {
+                                    startDownload(app)
+                                }
+                                state.installedVersion != null ->
+                                    OpenAppPill("更新") { startDownload(app) }
+                                else -> OpenAppPill("下载") { startDownload(app) }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            OpenAppPill("GitHub 源码") {
+                                openUrl(context, app.sourceUrl)
+                            }
+                        }
+                        if (state.message.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(state.message, color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                cancelAllDownloads()
+                onDismiss()
+            }) { Text("关闭", color = Muted) }
+        }
+    )
+}
+
+@Composable
+private fun OpenAppPill(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, BorderStrong, RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Ink, fontSize = 14.sp)
     }
 }
 

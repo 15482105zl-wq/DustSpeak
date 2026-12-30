@@ -2,6 +2,8 @@ package com.dustan.speak
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -11,6 +13,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * In-app update. First read update/index.json from the repository
@@ -31,6 +35,32 @@ import java.security.MessageDigest
  * there simply is no newer version published.
  */
 object UpdateChecker {
+
+    /** Own formal signing cert, pinned; self-update gate. */
+    private val OWN_CERTS = setOf(
+        "8526a9d3ef728d0952caf56f946a420be48e082cca55025f712a418f47c6af71"
+    )
+
+    /**
+     * Cancellation handle for one download: cancelling disconnects
+     * the live connection at once instead of waiting for the next
+     * read, and the partial file is deleted by the download loop.
+     */
+    class DownloadHandle {
+        val cancelled = AtomicBoolean(false)
+        @Volatile var connection: HttpURLConnection? = null
+        fun cancel() {
+            cancelled.set(true)
+            try { connection?.disconnect() } catch (e: Exception) { }
+        }
+    }
+
+    /** Single writer per app: keys of downloads now running. */
+    private val activeDownloads: MutableSet<String> =
+        ConcurrentHashMap.newKeySet()
+    /** Absolute paths being written; cleanup must skip these. */
+    private val activeTargets: MutableSet<String> =
+        ConcurrentHashMap.newKeySet()
 
     private const val LATEST_RELEASE_URL =
         "https://api.github.com/repos/15482105zl-wq/DustSpeak/releases/latest"
@@ -238,33 +268,237 @@ object UpdateChecker {
         context: Context,
         info: ReleaseInfo,
         onProgress: (Int) -> Unit,
-        shouldContinue: () -> Boolean
+        shouldContinue: () -> Boolean,
+        dirName: String = "updates",
+        fileName: String = "DustSpeak-${info.version}.apk",
+        handle: DownloadHandle? = null,
+        expectedPkg: String? = null,
+        expectedVersion: String? = null,
+        pinnedCerts: Set<String>? = null
     ): File? {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "DustSpeak-${info.version}.apk")
-        // Clear out leftovers from other versions so the cache
-        // does not grow an apk per release.
-        dir.listFiles()?.forEach { file ->
-            if (file.name != target.name) file.delete()
-        }
-        val candidates = Logic.downloadCandidates(info.mirrorUrl, info.apkUrl)
-        var cancelled = false
-        val downloaded = Logic.firstSuccessfulDownload(candidates) { url ->
-            if (cancelled) return@firstSuccessfulDownload null
-            when (val result = downloadOne(
-                url, target, info, onProgress, shouldContinue
-            )) {
-                is DownloadOneResult.Done -> result.file
-                DownloadOneResult.Cancelled -> {
-                    cancelled = true
-                    null
+        val dir = File(context.cacheDir, dirName).apply { mkdirs() }
+        val target = File(dir, fileName)
+        val prefix = fileName.substringBefore('-')
+        // Single writer per app: a second start for the same app
+        // while one is running does nothing.
+        val writerKey = "$dirName/$prefix"
+        if (!activeDownloads.add(writerKey)) return null
+        activeTargets += target.absolutePath
+        activeTargets += File(dir, target.name + ".part").absolutePath
+        try {
+            // Clear leftovers of the same app from other versions
+            // and residual .part files, skipping anything a live
+            // download is writing. Other apps are left alone.
+            dir.listFiles()?.forEach { file ->
+                if (file.name != target.name &&
+                    file.absolutePath !in activeTargets &&
+                    file.name.startsWith("$prefix-")
+                ) {
+                    file.delete()
                 }
-                DownloadOneResult.Failed -> null
             }
+            fun alive() = shouldContinue() &&
+                handle?.cancelled?.get() != true
+            // Cache reuse goes through the very same full check
+            // (size, sha256, package, version, pinned signer).
+            if (target.exists()) {
+                if (verifyFileFull(
+                        context, target, info,
+                        expectedPkg, expectedVersion, pinnedCerts
+                    )
+                ) {
+                    onProgress(100)
+                    return target
+                }
+                target.delete()
+            }
+            val candidates =
+                Logic.downloadCandidates(info.mirrorUrl, info.apkUrl)
+            var cancelled = false
+            val downloaded =
+                Logic.firstSuccessfulDownload(candidates) { url ->
+                    if (cancelled || !alive()) {
+                        cancelled = true
+                        return@firstSuccessfulDownload null
+                    }
+                    when (val result = downloadOne(
+                        url, target, info, onProgress, ::alive, handle
+                    )) {
+                        is DownloadOneResult.Done -> {
+                            // Archive gate on top of size+hash:
+                            // package, version, pinned signer.
+                            if (verifyArchive(
+                                    context, result.file,
+                                    expectedPkg, expectedVersion,
+                                    pinnedCerts
+                                )
+                            ) {
+                                result.file
+                            } else {
+                                result.file.delete()
+                                null
+                            }
+                        }
+                        DownloadOneResult.Cancelled -> {
+                            cancelled = true
+                            null
+                        }
+                        DownloadOneResult.Failed -> null
+                    }
+                }
+            if (downloaded == null) {
+                target.delete()
+                File(dir, target.name + ".part").delete()
+            }
+            return downloaded
+        } finally {
+            activeDownloads -= writerKey
+            activeTargets -= target.absolutePath
+            activeTargets -= File(dir, target.name + ".part").absolutePath
         }
-        if (downloaded == null) target.delete()
-        return downloaded
     }
+
+    /** Full check of a file already on disk: size + sha256 (or PK
+     *  header when no hash is known) plus the archive gate. */
+    fun verifyFileFull(
+        context: Context,
+        file: File,
+        info: ReleaseInfo,
+        expectedPkg: String?,
+        expectedVersion: String?,
+        pinnedCerts: Set<String>?
+    ): Boolean {
+        if (!file.exists() || file.length() <= 0) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        var headerOk = false
+        try {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var first = true
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (first && read >= 2) {
+                        headerOk = buffer[0] == 'P'.code.toByte() &&
+                            buffer[1] == 'K'.code.toByte()
+                    }
+                    first = false
+                    digest.update(buffer, 0, read)
+                }
+            }
+        } catch (e: Exception) {
+            return false
+        }
+        val actualSha256 = digest.digest()
+            .joinToString("") { "%02x".format(it) }
+        if (!Logic.verifyDownload(
+                file.length(), info.fileSize,
+                actualSha256, info.sha256, headerOk
+            )
+        ) {
+            return false
+        }
+        return verifyArchive(
+            context, file, expectedPkg, expectedVersion, pinnedCerts
+        )
+    }
+
+    /**
+     * Archive gate: when an expected package is given, the apk's
+     * own package name and version name must match exactly and
+     * every current signer must be in the pinned set. No expected
+     * package (legacy callers) keeps the old behaviour.
+     */
+    fun verifyArchive(
+        context: Context,
+        file: File,
+        expectedPkg: String?,
+        expectedVersion: String?,
+        pinnedCerts: Set<String>?
+    ): Boolean {
+        if (expectedPkg == null) return true
+        val info = archiveInfo(context, file) ?: return false
+        return Logic.verifyOpenAppPackage(
+            expectedPkg = expectedPkg,
+            expectedVersion = expectedVersion.orEmpty(),
+            archivePkg = info.first,
+            archiveVersion = info.second,
+            certSha256 = info.third,
+            pinnedCerts = pinnedCerts.orEmpty()
+        )
+    }
+
+    /**
+     * Archive package name, version name and current signer
+     * SHA-256 list. Android 9+ reads signingInfo; Android 8
+     * (API 26-27) has no signingInfo, so it falls back to
+     * GET_SIGNATURES instead of treating the package as unsigned
+     * and deleting it. The same fallback covers an empty
+     * signingInfo on newer systems.
+     */
+    private fun archiveInfo(
+        context: Context,
+        file: File
+    ): Triple<String?, String?, List<String>>? {
+        fun certHashes(sigs: Array<Signature>?): List<String> =
+            sigs?.map { sig ->
+                MessageDigest.getInstance("SHA-256")
+                    .digest(sig.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+            } ?: emptyList()
+        return try {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageArchiveInfo(
+                    file.absolutePath,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                ) ?: return null
+                val certs = certHashes(
+                    info.signingInfo?.apkContentsSigners
+                )
+                if (certs.isNotEmpty()) {
+                    return Triple(info.packageName, info.versionName, certs)
+                }
+                // Empty signingInfo: fall through to signatures
+                // rather than rejecting a good package outright.
+            }
+            @Suppress("DEPRECATION")
+            val info = pm.getPackageArchiveInfo(
+                file.absolutePath, PackageManager.GET_SIGNATURES
+            ) ?: return null
+            @Suppress("DEPRECATION")
+            Triple(
+                info.packageName, info.versionName,
+                certHashes(info.signatures)
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Opening the open-apps dialog: clear old packages and
+     * residual .part files, skipping anything being downloaded.
+     * [keepNames] holds the current-version caches worth reusing;
+     * they still face the full check before any install.
+     */
+    fun cleanOpenAppsCache(
+        context: Context,
+        keepNames: Set<String>,
+        prefixes: List<String> = OpenApps.APPS.map { it.repo }
+    ) {
+        val dir = File(context.cacheDir, "openapps")
+        val files = dir.listFiles() ?: return
+        val names = files.map { it.name }
+        val keep = keepNames + files
+            .filter { it.absolutePath in activeTargets }
+            .map { it.name }
+        Logic.openAppCacheToClean(names, keep, prefixes)
+            .forEach { name -> File(dir, name).delete() }
+    }
+
+    /** Own pinned certs for the self-update archive gate. */
+    fun ownCerts(): Set<String> = OWN_CERTS
 
     private sealed class DownloadOneResult {
         data class Done(val file: File) : DownloadOneResult()
@@ -279,7 +513,8 @@ object UpdateChecker {
         target: File,
         info: ReleaseInfo,
         onProgress: (Int) -> Unit,
-        shouldContinue: () -> Boolean
+        shouldContinue: () -> Boolean,
+        handle: DownloadHandle? = null
     ): DownloadOneResult {
         val partial = File(target.parentFile, target.name + ".part")
         var connection: HttpURLConnection? = null
@@ -292,8 +527,16 @@ object UpdateChecker {
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "DustSpeak")
             }
+            handle?.connection = connection
+            if (!shouldContinue()) {
+                return DownloadOneResult.Cancelled
+            }
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                return DownloadOneResult.Failed
+                return if (!shouldContinue()) {
+                    DownloadOneResult.Cancelled
+                } else {
+                    DownloadOneResult.Failed
+                }
             }
             val total = connection.contentLengthLong
             val digest = MessageDigest.getInstance("SHA-256")
@@ -328,6 +571,10 @@ object UpdateChecker {
                     }
                 }
             }
+            if (!shouldContinue()) {
+                partial.delete()
+                return DownloadOneResult.Cancelled
+            }
             val actualSha256 = digest.digest()
                 .joinToString("") { "%02x".format(it) }
             val verified = Logic.verifyDownload(
@@ -349,8 +596,17 @@ object UpdateChecker {
             DownloadOneResult.Done(target)
         } catch (e: Exception) {
             partial.delete()
-            DownloadOneResult.Failed
+            // A disconnect from cancel lands here as an IO error;
+            // report it as cancelled, never as a plain failure.
+            if (!shouldContinue() || handle?.cancelled?.get() == true) {
+                DownloadOneResult.Cancelled
+            } else {
+                DownloadOneResult.Failed
+            }
         } finally {
+            if (handle?.connection === connection) {
+                handle?.connection = null
+            }
             connection?.disconnect()
         }
     }

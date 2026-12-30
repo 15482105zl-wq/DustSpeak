@@ -576,6 +576,116 @@ object Logic {
         return actualSha256?.trim()?.lowercase() == expected
     }
 
+    // ---- 我们的开源应用 ----
+
+    /**
+     * A formal release version: dotted numbers only, no
+     * beta/rc/alpha-style suffix. Suffix versions must never pose
+     * as the latest formal release in the open-apps dialog.
+     */
+    fun isFormalVersion(v: String?): Boolean {
+        if (v.isNullOrBlank() || v.length > 32) return false
+        val parts = v.trim().split('.')
+        if (parts.size !in 1..6) return false
+        return parts.all {
+            it.isNotEmpty() && it.length <= 9 && it.all { c -> c.isDigit() }
+        }
+    }
+
+    /**
+     * Pick the installable apk from a sibling app's release assets:
+     * only .apk files, preferring the app's own name and an
+     * arm64 build when several ride along (DustOra ships arm64
+     * only). Null when no apk asset exists.
+     */
+    fun pickOpenAppAsset(
+        names: List<String>,
+        appName: String,
+        version: String? = null
+    ): String? {
+        // Test/beta/debug assets never pose as the formal package,
+        // and when the release version is known the asset name must
+        // carry that exact version (strict version match).
+        val testMarks = listOf(
+            "test", "beta", "alpha", "debug", "-rc", "_rc", "preview"
+        )
+        val apks = names.filter { name ->
+            name.endsWith(".apk", ignoreCase = true) &&
+                testMarks.none { name.contains(it, ignoreCase = true) } &&
+                (version.isNullOrEmpty() || name.contains(version))
+        }
+        if (apks.isEmpty()) return null
+        fun score(name: String): Int {
+            var s = 0
+            if (name.contains(appName, ignoreCase = true)) s += 2
+            if (name.contains("arm64", ignoreCase = true)) s += 1
+            return s
+        }
+        return apks.maxWithOrNull(compareBy({ score(it) }, { it }))
+    }
+
+    /**
+     * Strict asset address: exactly this owner's repo, this tag,
+     * this asset name over https. Anything else (another repo,
+     * another tag, a look-alike host) is not the confirmed latest.
+     */
+    fun isStrictReleaseAssetUrl(
+        url: String?,
+        repo: String,
+        tag: String,
+        assetName: String
+    ): Boolean {
+        if (url.isNullOrBlank() || repo.isBlank() ||
+            tag.isBlank() || assetName.isBlank()
+        ) {
+            return false
+        }
+        return url.trim() ==
+            "https://github.com/15482105zl-wq/$repo/releases/download/$tag/$assetName"
+    }
+
+    /**
+     * Install gate for a sibling app package: archive package name
+     * and version name must match the confirmed latest exactly, and
+     * every current signer must be in the pinned formal cert set.
+     * An empty signer list never passes.
+     */
+    fun verifyOpenAppPackage(
+        expectedPkg: String,
+        expectedVersion: String,
+        archivePkg: String?,
+        archiveVersion: String?,
+        certSha256: List<String>,
+        pinnedCerts: Set<String>
+    ): Boolean {
+        if (archivePkg != expectedPkg) return false
+        val want = expectedVersion.trim()
+            .removePrefix("v").removePrefix("V")
+        val got = archiveVersion?.trim()
+            ?.removePrefix("v")?.removePrefix("V").orEmpty()
+        if (want.isEmpty() || got != want) return false
+        if (certSha256.isEmpty() || pinnedCerts.isEmpty()) return false
+        val pinned = pinnedCerts.map { it.lowercase() }.toSet()
+        return certSha256.all { it.trim().lowercase() in pinned }
+    }
+
+    /**
+     * Cache cleanup selection for the open-apps folder: residual
+     * .part files and other-version packages of the known apps go,
+     * the file being downloaded and the current-version cache stay.
+     */
+    fun openAppCacheToClean(
+        names: List<String>,
+        keepNames: Set<String>,
+        appPrefixes: List<String>
+    ): List<String> = names.filter { name ->
+        name !in keepNames && appPrefixes.any { prefix ->
+            name.startsWith("$prefix-") &&
+                (name.endsWith(".apk", ignoreCase = true) ||
+                    name.endsWith(".part", ignoreCase = true))
+        }
+    }
+
     // ---- Announced incoming calls ----
 
     /** An announced call key blocks re-announcing for this long;

@@ -1,9 +1,9 @@
 {
-  "versionName": "1.0.18",
-  "versionCode": 10018,
-  "notes": "关于页增加官方网站与开源仓库入口。",
-  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.18/DustSpeak-1.0.18.apk",
+  "versionName": "1.0.19",
+  "versionCode": 10019,
+  "notes": "设置新增我们的开源应用入口。",
+  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.19/DustSpeak-1.0.19.apk",
   "mirrorDownloadUrl": "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk",
-  "fileSize": 6681859,
-  "sha256": "05974bc0a522f7c509d50a308d2bb3a9992127e274ca7e4dc324ea0d02ebac0c"
+  "fileSize": 6710531,
+  "sha256": "270a392094a7bff1ddafa11a454557801d62473b79bbd148fa13e9d87009bc91"
 }
