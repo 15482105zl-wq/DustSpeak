@@ -6,7 +6,7 @@ DustSpeak 是一个独立的安卓通知朗读应用：开启通知读取权限�
 
 - 系统要求：安卓 8.0 及以上
 - 包名：`com.dustan.speak`
-- 下载：[GitHub Releases](https://github.com/15482105zl-wq/DustSpeak/releases)（最新版安装包）
+- 下载：[最新版安装包（直连）](https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk)，或到 [GitHub Releases](https://github.com/15482105zl-wq/DustSpeak/releases) 看各版本
 - 官方网站：https://dustan.lovable.app
 
 ## 第一次用
