@@ -1,9 +1,9 @@
 {
-  "versionName": "1.0.17",
-  "versionCode": 10017,
-  "notes": "朗读：来电播报记录加锁与测试补充，无功能变化。",
-  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.17/DustSpeak-1.0.17.apk",
+  "versionName": "1.0.18",
+  "versionCode": 10018,
+  "notes": "关于页增加官方网站与开源仓库入口。",
+  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.18/DustSpeak-1.0.18.apk",
   "mirrorDownloadUrl": "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk",
-  "fileSize": 6677763,
-  "sha256": "149d294b2de0928a968d5006008232d09731835d567a4b79ab3a70f756636a38"
+  "fileSize": 6681859,
+  "sha256": "05974bc0a522f7c509d50a308d2bb3a9992127e274ca7e4dc324ea0d02ebac0c"
 }

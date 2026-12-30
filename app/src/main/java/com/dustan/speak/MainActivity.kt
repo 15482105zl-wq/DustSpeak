@@ -879,14 +879,18 @@ private fun TopBar(
     }
 }
 
-private fun openOfficialWebsite(context: Context) {
+private fun openUrl(context: Context, url: String) {
     try {
         context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://dustan.lovable.app"))
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
         )
     } catch (e: Exception) {
         // No browser available; nothing sensible to do.
     }
+}
+
+private fun openOfficialWebsite(context: Context) {
+    openUrl(context, "https://dustan.lovable.app")
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -3164,6 +3168,7 @@ private fun TutorialStep(
 
 @Composable
 private fun AboutScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize()) {
         TopBar(title = "关于", onBack = onBack)
         Column(
@@ -3178,14 +3183,36 @@ private fun AboutScreen(onBack: () -> Unit) {
                 fontFamily = FontFamily.Serif
             )
             Spacer(Modifier.height(6.dp))
-            Text("版本 1.0.0", color = Muted, fontSize = 14.sp)
+            Text(
+                "版本 ${UpdateChecker.currentVersion(context)}",
+                color = Muted,
+                fontSize = 14.sp
+            )
             Spacer(Modifier.height(24.dp))
             Text(
                 "来通知就念给你听。只念你勾选的应用，其他一律安静。",
                 color = Ink,
                 fontSize = 15.sp
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
+            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
+                title = "官方网站",
+                subtitle = "dustan.lovable.app",
+                value = "",
+                onClick = { openOfficialWebsite(context) }
+            )
+            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
+                title = "开源仓库",
+                subtitle = "github.com/15482105zl-wq/DustSpeak",
+                value = "",
+                onClick = {
+                    openUrl(
+                        context,
+                        "https://github.com/15482105zl-wq/DustSpeak"
+                    )
+                }
+            )
+            Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = Line, thickness = 1.dp)
             Spacer(Modifier.height(24.dp))
             Text("基于开源项目 Voice Notify", color = Ink, fontSize = 15.sp)
