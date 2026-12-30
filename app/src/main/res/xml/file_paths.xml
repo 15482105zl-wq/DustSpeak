@@ -2,4 +2,6 @@
 <paths>
     <!-- Downloaded update apks live in cacheDir/updates. -->
     <cache-path name="updates" path="updates/" />
+    <!-- Sibling-app apks from 我们的开源应用 live in cacheDir/openapps. -->
+    <cache-path name="openapps" path="openapps/" />
 </paths>

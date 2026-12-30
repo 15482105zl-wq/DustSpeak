@@ -1,9 +1,9 @@
 {
-  "versionName": "1.0.19",
-  "versionCode": 10019,
-  "notes": "设置新增我们的开源应用入口。",
-  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.19/DustSpeak-1.0.19.apk",
+  "versionName": "1.0.20",
+  "versionCode": 10020,
+  "notes": "修复开源应用下载安装；DustSkip 介绍更新为五项功能。",
+  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.20/DustSpeak-1.0.20.apk",
   "mirrorDownloadUrl": "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk",
   "fileSize": 6710531,
-  "sha256": "270a392094a7bff1ddafa11a454557801d62473b79bbd148fa13e9d87009bc91"
+  "sha256": "c3877719e04fe248bd350afae317e25e533f3b7a1f856e9dec2226d532e1e293"
 }

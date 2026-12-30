@@ -954,6 +954,22 @@ class LogicTest {
     }
 
     @Test
+    fun downloadWriteCapTruncates() {
+        // Known size: writing exactly up to it is fine, one byte
+        // past it must stop the download.
+        assertEquals(1000L, Logic.downloadWriteCap(1000))
+        assertFalse(Logic.exceedsWriteCap(900, 100, 1000))
+        assertTrue(Logic.exceedsWriteCap(900, 101, 1000))
+        assertTrue(Logic.exceedsWriteCap(1000, 1, 1000))
+        // Unknown size still has a ceiling, never unbounded.
+        assertEquals(512L * 1024 * 1024, Logic.downloadWriteCap(0))
+        assertFalse(Logic.exceedsWriteCap(0, 65536, 0))
+        assertTrue(
+            Logic.exceedsWriteCap(512L * 1024 * 1024, 1, 0)
+        )
+    }
+
+    @Test
     fun openAppCacheCleanupSelection() {
         val clean = Logic.openAppCacheToClean(
             listOf(

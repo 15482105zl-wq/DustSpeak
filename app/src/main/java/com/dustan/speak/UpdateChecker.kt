@@ -279,10 +279,28 @@ object UpdateChecker {
         val dir = File(context.cacheDir, dirName).apply { mkdirs() }
         val target = File(dir, fileName)
         val prefix = fileName.substringBefore('-')
-        // Single writer per app: a second start for the same app
-        // while one is running does nothing.
+        // Single writer per app. A start right after cancelling
+        // the previous download waits for that one to finish
+        // winding down instead of failing at once; only a start
+        // that is itself cancelled, or one still blocked after
+        // the wait, gives up.
         val writerKey = "$dirName/$prefix"
-        if (!activeDownloads.add(writerKey)) return null
+        var waitedMs = 0L
+        while (!activeDownloads.add(writerKey)) {
+            if (!shouldContinue() ||
+                handle?.cancelled?.get() == true ||
+                waitedMs >= 15_000
+            ) {
+                return null
+            }
+            try {
+                Thread.sleep(100)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+            waitedMs += 100
+        }
         activeTargets += target.absolutePath
         activeTargets += File(dir, target.name + ".part").absolutePath
         try {
@@ -539,6 +557,9 @@ object UpdateChecker {
                 }
             }
             val total = connection.contentLengthLong
+            if (total > Logic.downloadWriteCap(info.fileSize)) {
+                return DownloadOneResult.Failed
+            }
             val digest = MessageDigest.getInstance("SHA-256")
             var done = 0L
             var headerOk = false
@@ -552,6 +573,13 @@ object UpdateChecker {
                         }
                         val read = input.read(buffer)
                         if (read < 0) break
+                        // Never write past the expected size (or
+                        // the fallback ceiling): truncate here and
+                        // fail, instead of filling the storage.
+                        if (Logic.exceedsWriteCap(done, read, info.fileSize)) {
+                            partial.delete()
+                            return DownloadOneResult.Failed
+                        }
                         if (done == 0L && read >= 2) {
                             // A real apk is a zip; an error page that
                             // slipped through with HTTP 200 is not.
@@ -652,6 +680,11 @@ object UpdateChecker {
         )
         true
     } catch (e: Exception) {
+        // Never silent: a missing file_paths entry once made
+        // every sibling-app install fail with no trace.
+        android.util.Log.e(
+            "DustSpeak", "install failed for ${file.absolutePath}", e
+        )
         false
     }
 }

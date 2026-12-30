@@ -576,6 +576,19 @@ object Logic {
         return actualSha256?.trim()?.lowercase() == expected
     }
 
+    /**
+     * Hard cap on bytes a download may write: the expected size
+     * when known, otherwise a generous ceiling, so a broken or
+     * hostile server can never fill the storage.
+     */
+    fun downloadWriteCap(expectedSize: Long): Long =
+        if (expectedSize > 0) expectedSize else 512L * 1024 * 1024
+
+    /** True when writing [read] more bytes after [done] would
+     *  pass the cap; the download must stop and fail there. */
+    fun exceedsWriteCap(done: Long, read: Int, expectedSize: Long): Boolean =
+        done + read > downloadWriteCap(expectedSize)
+
     // ---- 我们的开源应用 ----
 
     /**

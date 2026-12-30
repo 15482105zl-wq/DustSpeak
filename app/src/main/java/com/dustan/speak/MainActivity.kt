@@ -2764,6 +2764,11 @@ private data class OpenAppUiState(
     val latestUnknown: Boolean = false,
     val installedVersion: String? = null,
     val downloading: Boolean = false,
+    /** Cancel pressed, old download still winding down; the
+     *  button stays shut until it has fully ended. */
+    val cancelling: Boolean = false,
+    /** Full pre-install check running on IO. */
+    val verifying: Boolean = false,
     val progress: Int = -1,
     val readyFile: java.io.File? = null,
     val message: String = ""
@@ -2872,14 +2877,14 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
     }
 
     fun cancelDownload(app: OpenApps.OpenApp) {
+        if (states[app.id]?.cancelling == true) return
         generations[app.id] = (generations[app.id] ?: 0) + 1
+        // Disconnect only; cancelling the job would kill the
+        // completion handler that reopens the button once the
+        // old download has fully wound down.
         handles[app.id]?.cancel()
-        jobs[app.id]?.cancel()
         update(app.id) {
-            it.copy(
-                downloading = false, progress = -1,
-                message = "已取消下载。"
-            )
+            it.copy(cancelling = true, message = "正在取消…")
         }
     }
 
@@ -2887,20 +2892,18 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
         OpenApps.APPS.forEach { app ->
             generations[app.id] = (generations[app.id] ?: 0) + 1
             handles[app.id]?.cancel()
-            jobs[app.id]?.cancel()
         }
     }
 
     fun installReady(app: OpenApps.OpenApp, ready: java.io.File? = null) {
         val file = ready ?: states[app.id]?.readyFile ?: return
+        if (states[app.id]?.verifying == true) return
         if (!file.exists()) {
             update(app.id) {
                 it.copy(readyFile = null, message = "下载文件不见了，重新下载吧。")
             }
             return
         }
-        // Same full check right before the installer: size,
-        // sha256, package name, version name, pinned signer.
         val latest = states[app.id]?.latest
         if (latest == null) {
             update(app.id) {
@@ -2913,29 +2916,41 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
             apkUrl = latest.apkUrl,
             fileSize = latest.fileSize, sha256 = latest.sha256
         )
-        if (!UpdateChecker.verifyFileFull(
-                context, file, info,
-                app.pkg, latest.version, app.certSha256
-            )
-        ) {
-            file.delete()
-            update(app.id) {
-                it.copy(
-                    readyFile = null,
-                    message = "下载文件校验没通过，已删掉，重新下载吧。"
+        update(app.id) { it.copy(verifying = true, message = "正在校验…") }
+        scope.launch {
+            // Same full check right before the installer (size,
+            // sha256, package, version, pinned signer), on IO:
+            // hashing an 87MB package on the main thread froze
+            // the dialog and risked an ANR.
+            val ok = withContext(Dispatchers.IO) {
+                UpdateChecker.verifyFileFull(
+                    context, file, info,
+                    app.pkg, latest.version, app.certSha256
                 )
             }
-            return
-        }
-        if (!UpdateChecker.canInstall(context)) {
-            update(app.id) {
-                it.copy(message = "先允许 DustSpeak 安装应用，回来点「继续安装」。")
+            if (!ok) {
+                withContext(Dispatchers.IO) { file.delete() }
+                update(app.id) {
+                    it.copy(
+                        verifying = false, readyFile = null,
+                        message = "下载文件校验没通过，已删掉，重新下载吧。"
+                    )
+                }
+                return@launch
             }
-            UpdateChecker.openInstallPermissionSettings(context)
-            return
-        }
-        if (!UpdateChecker.install(context, file)) {
-            update(app.id) { it.copy(message = "没能打开安装，稍后再试。") }
+            update(app.id) { it.copy(verifying = false, message = "") }
+            if (!UpdateChecker.canInstall(context)) {
+                update(app.id) {
+                    it.copy(message = "先允许 DustSpeak 安装应用，回来点「继续安装」。")
+                }
+                UpdateChecker.openInstallPermissionSettings(context)
+                return@launch
+            }
+            if (!UpdateChecker.install(context, file)) {
+                update(app.id) {
+                    it.copy(message = "没能打开安装，稍后再试。")
+                }
+            }
         }
     }
 
@@ -2948,7 +2963,10 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
         val handle = UpdateChecker.DownloadHandle()
         handles[app.id] = handle
         update(app.id) {
-            it.copy(downloading = true, progress = 0, readyFile = null, message = "")
+            it.copy(
+                downloading = true, cancelling = false, verifying = false,
+                progress = 0, readyFile = null, message = ""
+            )
         }
         jobs[app.id] = scope.launch {
             val info = UpdateChecker.ReleaseInfo(
@@ -2967,7 +2985,8 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                             // Dropped when cancelled meanwhile:
                             // progress never revives the state.
                             if (generations[app.id] == generation &&
-                                states[app.id]?.downloading == true
+                                states[app.id]?.downloading == true &&
+                                states[app.id]?.cancelling != true
                             ) {
                                 update(app.id) { it.copy(progress = p) }
                             }
@@ -2984,9 +3003,19 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                     pinnedCerts = app.certSha256
                 )
             }
-            // Cancelled (or superseded) while downloading: the
-            // cancel path already set the state, leave it alone.
-            if (generations[app.id] != generation) return@launch
+            // Cancelled while downloading: the old download has
+            // now fully wound down, so only here does the button
+            // reopen; starting again before this point used to
+            // hit the single-writer gate and fail at once.
+            if (generations[app.id] != generation) {
+                update(app.id) {
+                    it.copy(
+                        downloading = false, cancelling = false,
+                        progress = -1, message = "已取消下载。"
+                    )
+                }
+                return@launch
+            }
             val cancelled = handle.cancelled.get()
             update(app.id) {
                 it.copy(
@@ -3095,6 +3124,7 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                         Spacer(Modifier.height(10.dp))
                         Row {
                             when {
+                                state.cancelling -> OpenAppPill("正在取消…") {}
                                 state.downloading -> OpenAppPill("取消下载") {
                                     cancelDownload(app)
                                 }

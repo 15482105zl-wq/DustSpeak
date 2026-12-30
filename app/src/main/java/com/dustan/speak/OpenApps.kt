@@ -34,8 +34,8 @@ object OpenApps {
     val APPS = listOf(
         OpenApp(
             "dustskip", "DustSkip", "com.dustan.skipread", "DustSkip",
-            "四项功能：自动跳广告、通知朗读、来电免打扰、运营商组件静默（支持部分品牌）；" +
-                "外加 Dust 岛，通知、来电、听歌、充电都能上岛显示，岛默认关闭。" +
+            "五项功能：自动跳广告、通知朗读、来电免打扰、运营商组件静默（支持部分品牌）、" +
+                "Dust 岛（通知、来电、听歌、充电都能上岛显示，岛默认关闭）。" +
                 "来电免打扰与运营商静默需要 Shizuku、安卓 13 以上，默认关闭。" +
                 "通知朗读与 DustSpeak 二选一，不要两个同时开。开源免费",
             setOf("a33024ce21dbac49fc7c23da9f1c7d1fbde188770b3bf24be6311c056fc6770e")
