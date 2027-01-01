@@ -521,13 +521,86 @@ object Logic {
             isNewerVersion(remoteVersionName, currentVersionName)
         }
 
-    /** Download addresses in try order: domestic mirror first,
-     *  GitHub as the fallback. Blanks and duplicates dropped. */
-    fun downloadCandidates(mirrorUrl: String?, githubUrl: String?): List<String> =
-        listOfNotNull(mirrorUrl, githubUrl)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
+    /**
+     * jsDelivr 同一路径的三个镜像域名依次排好（照 DustSkip）：
+     * 清单给的地址排第一，其余两个同路径补上，失败逐个换。
+     * 非 jsDelivr 地址原样返回。
+     */
+    fun jsDelivrVariants(url: String): List<String> {
+        val hosts = listOf(
+            "cdn.jsdelivr.net", "fastly.jsdelivr.net", "gcore.jsdelivr.net"
+        )
+        val host = hosts.firstOrNull {
+            url.startsWith("https://$it/")
+        } ?: return listOf(url)
+        val path = url.removePrefix("https://$host")
+        return (listOf(host) + hosts.filter { it != host })
+            .map { "https://$it$path" }
+    }
+
+    /** Download addresses in try order: domestic mirror first
+     *  (all three jsDelivr hosts), GitHub as the fallback.
+     *  Blanks and duplicates dropped. */
+    fun downloadCandidates(mirrorUrl: String?, githubUrl: String?): List<String> {
+        val mirror = mirrorUrl?.trim().orEmpty()
+        val github = githubUrl?.trim().orEmpty()
+        val out = mutableListOf<String>()
+        if (mirror.isNotEmpty()) out += jsDelivrVariants(mirror)
+        if (github.isNotEmpty()) out += github
+        return out.distinct()
+    }
+
+    /** 64 位小写/大写十六进制 sha256；空或格式不对为 null。 */
+    fun parseSha256Hex(value: String?): String? {
+        val hex = value?.trim()?.lowercase().orEmpty()
+        return hex.takeIf {
+            it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }
+        }
+    }
+
+    /**
+     * 国内镜像直链严格校验：必须是 jsDelivr 上本仓库的路径，
+     * .apk 结尾。清单里写错仓库/混进外链一律不认。
+     */
+    fun isStrictMirrorApkUrl(url: String?, repo: String): Boolean {
+        val value = url?.trim().orEmpty()
+        if (repo.isBlank() || !value.endsWith(".apk", ignoreCase = true)) {
+            return false
+        }
+        val hosts = listOf(
+            "cdn.jsdelivr.net", "fastly.jsdelivr.net", "gcore.jsdelivr.net"
+        )
+        return hosts.any { host ->
+            value.startsWith(
+                "https://$host/gh/15482105zl-wq/$repo@"
+            )
+        } && !value.contains("..") && !value.contains('?')
+    }
+
+    /**
+     * DustOra 分块镜像一块的地址：清单给 ref（40 位提交号）与
+     * 块名（版本/part-NNN.bin），拼 jsDelivr 地址；任一对不上
+     * 返回 null，整份清单不认。
+     */
+    fun mirrorChunkUrl(
+        repo: String,
+        version: String,
+        ref: String?,
+        name: String?
+    ): String? {
+        val r = ref?.trim().orEmpty().lowercase()
+        val n = name?.trim().orEmpty()
+        if (r.length != 40 ||
+            !r.all { it in '0'..'9' || it in 'a'..'f' }
+        ) {
+            return null
+        }
+        val pattern = Regex(
+            Regex.escape(version) + "/part-\\d{3}\\.bin"
+        )
+        if (!pattern.matches(n)) return null
+        return "https://cdn.jsdelivr.net/gh/15482105zl-wq/$repo@$r/$n"
+    }
 
     /**
      * Try each download address in order until one succeeds

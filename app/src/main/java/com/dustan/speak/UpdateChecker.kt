@@ -79,7 +79,9 @@ object UpdateChecker {
         /** Expected apk size in bytes; 0 when unknown. */
         val fileSize: Long = 0,
         /** Expected sha256 hex; null when unknown (PK check only). */
-        val sha256: String? = null
+        val sha256: String? = null,
+        /** Chunked domestic mirror (DustOra), tried first. */
+        val chunks: List<OpenApps.Chunk> = emptyList()
     )
 
     sealed class CheckResult {
@@ -333,6 +335,28 @@ object UpdateChecker {
             val candidates =
                 Logic.downloadCandidates(info.mirrorUrl, info.apkUrl)
             var cancelled = false
+            // Chunked domestic mirror first (DustOra), then the
+            // mirror package, GitHub last. Every path faces the
+            // same size+hash+archive gate before it counts.
+            if (info.chunks.isNotEmpty() && alive()) {
+                when (val result = downloadChunks(
+                    info.chunks, target, info, onProgress, ::alive, handle
+                )) {
+                    is DownloadOneResult.Done -> {
+                        if (verifyArchive(
+                                context, result.file,
+                                expectedPkg, expectedVersion,
+                                pinnedCerts
+                            )
+                        ) {
+                            return result.file
+                        }
+                        result.file.delete()
+                    }
+                    DownloadOneResult.Cancelled -> cancelled = true
+                    DownloadOneResult.Failed -> { }
+                }
+            }
             val downloaded =
                 Logic.firstSuccessfulDownload(candidates) { url ->
                     if (cancelled || !alive()) {
@@ -637,6 +661,155 @@ object UpdateChecker {
             }
             connection?.disconnect()
         }
+    }
+
+    /**
+     * Chunked domestic mirror (DustOra): fetch each chunk in
+     * order (three jsDelivr hosts per chunk), verify every
+     * chunk's size+sha256 as it lands, append to the .part file,
+     * then the same whole-package check as a single download.
+     * Cancel disconnects the live chunk and deletes the partial.
+     */
+    private fun downloadChunks(
+        chunks: List<OpenApps.Chunk>,
+        target: File,
+        info: ReleaseInfo,
+        onProgress: (Int) -> Unit,
+        shouldContinue: () -> Boolean,
+        handle: DownloadHandle? = null
+    ): DownloadOneResult {
+        val partial = File(target.parentFile, target.name + ".part")
+        val total = chunks.sumOf { it.size }
+        if (total <= 0 || total > Logic.downloadWriteCap(info.fileSize)) {
+            return DownloadOneResult.Failed
+        }
+        var done = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
+        var headerOk = false
+        try {
+            onProgress(0)
+            partial.outputStream().use { output ->
+                for (chunk in chunks) {
+                    var chunkDone = false
+                    for (url in Logic.jsDelivrVariants(chunk.url)) {
+                        if (!shouldContinue()) {
+                            partial.delete()
+                            return DownloadOneResult.Cancelled
+                        }
+                        var connection: HttpURLConnection? = null
+                        val chunkDigest =
+                            MessageDigest.getInstance("SHA-256")
+                        var chunkBytes = 0L
+                        // Buffer one chunk (8MB) so a failed host
+                        // never leaves half a chunk in the file.
+                        val buffer = java.io.ByteArrayOutputStream()
+                        try {
+                            connection = (URL(url).openConnection()
+                                as HttpURLConnection).apply {
+                                connectTimeout = 15_000
+                                readTimeout = 30_000
+                                instanceFollowRedirects = true
+                                setRequestProperty("User-Agent", "DustSpeak")
+                            }
+                            handle?.connection = connection
+                            if (connection.responseCode !=
+                                HttpURLConnection.HTTP_OK
+                            ) {
+                                continue
+                            }
+                            connection.inputStream.use { input ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    if (!shouldContinue()) {
+                                        partial.delete()
+                                        return DownloadOneResult.Cancelled
+                                    }
+                                    val read = input.read(buf)
+                                    if (read < 0) break
+                                    if (chunkBytes + read > chunk.size) {
+                                        break
+                                    }
+                                    buffer.write(buf, 0, read)
+                                    chunkDigest.update(buf, 0, read)
+                                    chunkBytes += read
+                                    onProgress(
+                                        ((done + chunkBytes) * 100 / total)
+                                            .toInt().coerceIn(0, 100)
+                                    )
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (!shouldContinue() ||
+                                handle?.cancelled?.get() == true
+                            ) {
+                                partial.delete()
+                                return DownloadOneResult.Cancelled
+                            }
+                            continue
+                        } finally {
+                            if (handle?.connection === connection) {
+                                handle?.connection = null
+                            }
+                            connection?.disconnect()
+                        }
+                        val chunkSha = chunkDigest.digest()
+                            .joinToString("") { "%02x".format(it) }
+                        if (chunkBytes == chunk.size &&
+                            chunkSha == chunk.sha256.lowercase()
+                        ) {
+                            val bytes = buffer.toByteArray()
+                            if (done == 0L && bytes.size >= 2) {
+                                headerOk =
+                                    bytes[0] == 'P'.code.toByte() &&
+                                        bytes[1] == 'K'.code.toByte()
+                            }
+                            output.write(bytes)
+                            digest.update(bytes)
+                            done += chunkBytes
+                            chunkDone = true
+                            break
+                        }
+                    }
+                    if (!chunkDone) {
+                        partial.delete()
+                        return DownloadOneResult.Failed
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            partial.delete()
+            return if (!shouldContinue() ||
+                handle?.cancelled?.get() == true
+            ) {
+                DownloadOneResult.Cancelled
+            } else {
+                DownloadOneResult.Failed
+            }
+        }
+        if (!shouldContinue()) {
+            partial.delete()
+            return DownloadOneResult.Cancelled
+        }
+        val actualSha256 = digest.digest()
+            .joinToString("") { "%02x".format(it) }
+        val verified = Logic.verifyDownload(
+            actualSize = partial.length(),
+            expectedSize = info.fileSize,
+            actualSha256 = actualSha256,
+            expectedSha256 = info.sha256,
+            pkHeaderOk = headerOk
+        )
+        if (!verified) {
+            partial.delete()
+            return DownloadOneResult.Failed
+        }
+        if (target.exists()) target.delete()
+        if (!partial.renameTo(target)) {
+            partial.copyTo(target, overwrite = true)
+            partial.delete()
+        }
+        onProgress(100)
+        return DownloadOneResult.Done(target)
     }
 
     /** Android 8+ asks per app before it may install packages. */

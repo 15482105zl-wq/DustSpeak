@@ -161,6 +161,8 @@ private var OnAmber = Color(0xFF241A00)
 private var LinkBlue = Color(0xFF7FB2F0)
 // Green tick used only by the permission-complete celebration card.
 private var DoneGreen = Color(0xFF5EC77A)
+// Red warning: built-in fallback version in the open-apps dialog.
+private var WarnRed = Color(0xFFF0837A)
 private var OnDoneGreen = Color(0xFF0B2412)
 
 private fun applyPalette(dark: Boolean) {
@@ -184,6 +186,7 @@ private fun applyPalette(dark: Boolean) {
         SearchBg = Color(0x1AFFFFFF); Scrim = Color(0x99000000)
         LinkBlue = Color(0xFF7FB2F0)
         Amber = Color(0xFFE8B34B); DoneGreen = Color(0xFF5EC77A)
+        WarnRed = Color(0xFFF0837A)
         OnDoneGreen = Color(0xFF0B2412)
     } else {
         Bg = Color(0xFFEDF1F6)
@@ -204,6 +207,7 @@ private fun applyPalette(dark: Boolean) {
         SearchBg = Color(0xB3FFFFFF); Scrim = Color(0x59000000)
         LinkBlue = Color(0xFF2F6FCE)
         Amber = Color(0xFF8A5E00); DoneGreen = Color(0xFF1E7A3C)
+        WarnRed = Color(0xFFC62828)
         OnDoneGreen = Color(0xFFFFFFFF)
     }
     AmberFill = Color(0xFFE8B34B); OnAmber = Color(0xFF241A00)
@@ -2844,8 +2848,10 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                     val info = UpdateChecker.ReleaseInfo(
                         version = latest.version, notes = "",
                         apkUrl = latest.apkUrl,
+                        mirrorUrl = latest.mirrorUrl,
                         fileSize = latest.fileSize,
-                        sha256 = latest.sha256
+                        sha256 = latest.sha256,
+                        chunks = latest.chunks
                     )
                     if (cached.exists() && UpdateChecker.verifyFileFull(
                             context, cached, info,
@@ -2923,7 +2929,9 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
         val info = UpdateChecker.ReleaseInfo(
             version = latest.version, notes = "",
             apkUrl = latest.apkUrl,
-            fileSize = latest.fileSize, sha256 = latest.sha256
+            mirrorUrl = latest.mirrorUrl,
+            fileSize = latest.fileSize, sha256 = latest.sha256,
+            chunks = latest.chunks
         )
         update(app.id) { it.copy(verifying = true, message = "正在校验…") }
         scope.launch {
@@ -2982,8 +2990,10 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                 version = latest.version,
                 notes = "",
                 apkUrl = latest.apkUrl,
+                mirrorUrl = latest.mirrorUrl,
                 fileSize = latest.fileSize,
-                sha256 = latest.sha256
+                sha256 = latest.sha256,
+                chunks = latest.chunks
             )
             val file = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()[Job]
@@ -3087,6 +3097,9 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                         Text(
                             when {
                                 state.checking -> "正在确认最新版…"
+                                state.latest?.builtin == true ->
+                                    "未能确认最新版，以下为内置正式版 " +
+                                        "${state.latest.version}，可下载安装。"
                                 state.latestUnknown ->
                                     "未能确认最新版，检查网络后重试。"
                                 state.installedVersion != null &&
@@ -3101,7 +3114,10 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                         "最新版 ${state.latest?.version ?: ""}。"
                                 else -> "最新版 ${state.latest?.version ?: ""}。"
                             },
-                            color = Silver, fontSize = 13.sp
+                            color = if (state.latest?.builtin == true &&
+                                !state.checking
+                            ) WarnRed else Silver,
+                            fontSize = 13.sp
                         )
                         if (state.downloading) {
                             Spacer(Modifier.height(10.dp))
@@ -3145,6 +3161,11 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                 state.checking -> OpenAppPill("确认中…") {}
                                 state.latestUnknown -> OpenAppPill("重试") {
                                     checkLatest(app)
+                                }
+                                state.latest?.builtin == true -> {
+                                    OpenAppPill("下载") { startDownload(app) }
+                                    Spacer(Modifier.width(10.dp))
+                                    OpenAppPill("重试") { checkLatest(app) }
                                 }
                                 state.installedVersion != null &&
                                     state.latest != null &&

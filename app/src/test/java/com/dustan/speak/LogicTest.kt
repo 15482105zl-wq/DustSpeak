@@ -795,13 +795,20 @@ class LogicTest {
     fun mirrorFirstThenGithubFallback() {
         val mirror = "https://cdn.jsdelivr.net/gh/x/y@mirror/dustspeak.apk"
         val github = "https://github.com/x/y/releases/download/v1/DustSpeak.apk"
+        // Domestic mirror first: all three jsDelivr hosts in
+        // turn (a stale edge cache falls through), GitHub last.
+        val variants = listOf(
+            mirror,
+            "https://fastly.jsdelivr.net/gh/x/y@mirror/dustspeak.apk",
+            "https://gcore.jsdelivr.net/gh/x/y@mirror/dustspeak.apk"
+        )
         assertEquals(
-            listOf(mirror, github),
+            variants + github,
             Logic.downloadCandidates(mirror, github)
         )
         assertEquals(listOf(github), Logic.downloadCandidates("", github))
         assertEquals(listOf(github), Logic.downloadCandidates(null, github))
-        assertEquals(listOf(mirror), Logic.downloadCandidates(mirror, mirror))
+        assertEquals(variants, Logic.downloadCandidates(mirror, mirror))
         // Mirror fails (or hash mismatches): GitHub is tried next.
         val tried = mutableListOf<String>()
         val result = Logic.firstSuccessfulDownload(
@@ -811,7 +818,7 @@ class LogicTest {
             if (url == github) "apk" else null
         }
         assertEquals("apk", result)
-        assertEquals(listOf(mirror, github), tried)
+        assertEquals(variants + github, tried)
         // Mirror works: GitHub is never touched.
         val tried2 = mutableListOf<String>()
         assertEquals(
@@ -987,5 +994,82 @@ class LogicTest {
             ),
             clean
         )
+    }
+
+    @Test
+    fun jsDelivrVariantsAndManifestGuards() {
+        val url = "https://fastly.jsdelivr.net/gh/15482105zl-wq/DustSkip@main/update/index.json"
+        assertEquals(
+            listOf(
+                url,
+                "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSkip@main/update/index.json",
+                "https://gcore.jsdelivr.net/gh/15482105zl-wq/DustSkip@main/update/index.json"
+            ),
+            Logic.jsDelivrVariants(url)
+        )
+        assertEquals(
+            listOf("https://github.com/x/y.apk"),
+            Logic.jsDelivrVariants("https://github.com/x/y.apk")
+        )
+        assertTrue(
+            Logic.isStrictMirrorApkUrl(
+                "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustGo@mirror/dustgo-1.0.32.apk",
+                "DustGo"
+            )
+        )
+        assertFalse(
+            Logic.isStrictMirrorApkUrl(
+                "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSkip@mirror/dustskip.apk",
+                "DustGo"
+            )
+        )
+        assertFalse(
+            Logic.isStrictMirrorApkUrl(
+                "https://evil.example.com/DustGo.apk", "DustGo"
+            )
+        )
+        val ref = "3233af04e6104dba0351c5f42009f980d5947bec"
+        assertEquals(
+            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustOra@$ref/2.0.67/part-000.bin",
+            Logic.mirrorChunkUrl("DustOra", "2.0.67", ref, "2.0.67/part-000.bin")
+        )
+        assertNull(
+            Logic.mirrorChunkUrl("DustOra", "2.0.67", "main", "2.0.67/part-000.bin")
+        )
+        assertNull(
+            Logic.mirrorChunkUrl("DustOra", "2.0.67", ref, "../part-000.bin")
+        )
+        assertNull(
+            Logic.mirrorChunkUrl("DustOra", "2.0.67", ref, "2.0.66/part-000.bin")
+        )
+        assertEquals(
+            "a".repeat(64), Logic.parseSha256Hex("A".repeat(64))
+        )
+        assertNull(Logic.parseSha256Hex("xyz"))
+        assertNull(Logic.parseSha256Hex(""))
+    }
+
+    @Test
+    fun builtinFallbacksArePinnedDomesticFirst() {
+        // Built-in formal releases: domestic mirror (or chunked
+        // mirror) first, size+sha256 pinned, marked builtin so
+        // the card says 未能确认最新版 in red.
+        for (app in OpenApps.APPS) {
+            val latest = OpenApps.builtinLatest(app)
+            assertTrue(latest.builtin)
+            assertTrue(Logic.isFormalVersion(latest.version))
+            assertTrue(latest.fileSize > 0)
+            assertEquals(64, latest.sha256?.length)
+            assertTrue(
+                latest.mirrorUrl.contains("jsdelivr") ||
+                    latest.chunks.isNotEmpty()
+            )
+            if (latest.chunks.isNotEmpty()) {
+                assertEquals(
+                    latest.fileSize,
+                    latest.chunks.sumOf { it.size }
+                )
+            }
+        }
     }
 }
