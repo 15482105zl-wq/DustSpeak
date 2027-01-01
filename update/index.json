@@ -1,9 +1,9 @@
 {
-  "versionName": "1.0.20",
-  "versionCode": 10020,
-  "notes": "修复开源应用下载安装；DustSkip 介绍更新为五项功能。",
-  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.20/DustSpeak-1.0.20.apk",
+  "versionName": "1.0.21",
+  "versionCode": 10021,
+  "notes": "新增问题反馈入口。",
+  "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.21/DustSpeak-1.0.21.apk",
   "mirrorDownloadUrl": "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk",
   "fileSize": 6710531,
-  "sha256": "c3877719e04fe248bd350afae317e25e533f3b7a1f856e9dec2226d532e1e293"
+  "sha256": "a0ea65e4197664e61d41680e6fdf4870d998770e7230efbd9558e663d3c90ba0"
 }

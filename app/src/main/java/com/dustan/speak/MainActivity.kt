@@ -2625,6 +2625,14 @@ private fun SettingsScreen(
                 onClick = onCheckUpdate
             )
             NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
+                title = "问题反馈",
+                subtitle = "不好使、想提建议，点这里去互助专区发帖",
+                value = "",
+                onClick = {
+                    openUrl(context, "https://dustan.lovable.app/vip?forum=1")
+                }
+            )
+            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
                 title = "官方网站",
                 subtitle = "用浏览器打开 DustSpeak 官网",
                 value = "",
