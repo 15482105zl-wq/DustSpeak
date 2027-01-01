@@ -25,8 +25,8 @@ android {
         applicationId = "com.dustan.speak"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10021
-        versionName = "1.0.21"
+        versionCode = 10022
+        versionName = "1.0.22"
     }
 
     signingConfigs {

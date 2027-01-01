@@ -2456,6 +2456,15 @@ private fun SettingsScreen(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 28.dp)
         ) {
+            Spacer(Modifier.height(8.dp))
+            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
+                title = "问题反馈",
+                subtitle = "不好使、想提建议，点这里去互助专区发帖",
+                value = "",
+                onClick = {
+                    openUrl(context, "https://dustan.lovable.app/vip?forum=1")
+                }
+            )
             SectionTitle("念什么")
             NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
                 title = "念多少",
@@ -2623,14 +2632,6 @@ private fun SettingsScreen(
                 subtitle = "点一下看看有没有新版",
                 value = UpdateChecker.currentVersion(context),
                 onClick = onCheckUpdate
-            )
-            NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
-                title = "问题反馈",
-                subtitle = "不好使、想提建议，点这里去互助专区发帖",
-                value = "",
-                onClick = {
-                    openUrl(context, "https://dustan.lovable.app/vip?forum=1")
-                }
             )
             NavRow(rowHeight = 68, titleSize = 16, descSize = 12, valueSize = 13,
                 title = "官方网站",
