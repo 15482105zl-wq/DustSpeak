@@ -33,7 +33,8 @@ object OpenApps {
         val certSha256: Set<String>,
         /** Update manifest on jsDelivr, domestic-first source of
          *  the latest formal version. */
-        val manifestUrl: String
+        val manifestUrl: String,
+        val iconRes: Int
     ) {
         val sourceUrl: String get() = "https://github.com/15482105zl-wq/$repo"
         val latestApiUrl: String
@@ -43,21 +44,24 @@ object OpenApps {
     val APPS = listOf(
         OpenApp(
             "dustskip", "DustSkip", "com.dustan.skipread", "DustSkip",
-            "跳广告、通知朗读、Dust岛、来电免打扰、运营商静默（部分品牌）安卓8.0+；跳广告无障碍，来电、运营商需Shizuku，运营商需安卓13+。开源免费",
+            "跳广告、通知朗读、来电免打扰、运营商静默、Dust 岛",
             setOf("a33024ce21dbac49fc7c23da9f1c7d1fbde188770b3bf24be6311c056fc6770e"),
-            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSkip@main/update/index.json"
+            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSkip@main/update/index.json",
+            R.drawable.ic_app_dustskip
         ),
         OpenApp(
             "dustgo", "DustGo", "com.dustan.go", "DustGo",
-            "谷歌框架助手：检测谷歌三件套缺哪个、装得对不对，引导安装并自检；华为鸿蒙有 GBox / GSpace。安卓 12 及以上。开源免费",
+            "一键检测安装谷歌三件套缺哪个装哪个",
             setOf("d869fc8a31bb996645310fe93855f2cb8a802254fcdf8f7b1d43ee0d44c06d49"),
-            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustGo@mirror/index.json"
+            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustGo@mirror/index.json",
+            R.drawable.ic_app_dustgo
         ),
         OpenApp(
-            "dustora", "DustOra 输入法", "com.dustan.dustora", "DustOra",
-            "本地语音输入法：按住说话转文字，离线识别，语音不出手机；自动加标点、智能整理口语，还有 AI 改写。仅支持 arm64，安卓 9.0+。开源免费",
+            "dustora", "DustOra", "com.dustan.dustora", "DustOra",
+            "输入法离线语音手写整句",
             setOf("c95a5636c8092fc4e51130e6d6cf9e907e08e85590026ced3e5f5aac691bb563"),
-            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustOra@main/update/latest.json"
+            "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustOra@main/update/latest.json",
+            R.drawable.ic_app_dustora
         )
     )
 

@@ -1072,4 +1072,25 @@ class LogicTest {
             }
         }
     }
+
+    @Test
+    fun openAppCardSizeAndIntros() {
+        assertEquals("5.2 MB", Logic.formatSizeMb(5458454))
+        assertEquals("1.7 MB", Logic.formatSizeMb(1734920))
+        assertEquals("83.5 MB", Logic.formatSizeMb(87542284))
+        assertEquals("", Logic.formatSizeMb(0))
+        assertEquals(
+            listOf("DustSkip", "DustGo", "DustOra"),
+            OpenApps.APPS.map { it.name }
+        )
+        assertEquals(
+            "跳广告、通知朗读、来电免打扰、运营商静默、Dust 岛",
+            OpenApps.APPS[0].desc
+        )
+        assertEquals(
+            "一键检测安装谷歌三件套缺哪个装哪个",
+            OpenApps.APPS[1].desc
+        )
+        assertEquals("输入法离线语音手写整句", OpenApps.APPS[2].desc)
+    }
 }

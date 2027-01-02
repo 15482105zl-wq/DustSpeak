@@ -8,6 +8,14 @@ package com.dustan.speak
  */
 object Logic {
 
+    /** Card bottom line size, e.g. 5.2 MB / 83.5 MB. */
+    fun formatSizeMb(bytes: Long): String {
+        if (bytes <= 0) return ""
+        val mb = bytes / 1048576.0
+        return if (mb >= 100) "%.0f MB".format(mb)
+        else "%.1f MB".format(mb)
+    }
+
     enum class HomeStatusLine { PERMISSION_OFF, MUTE_REASON, KEEP_ALIVE_HINT }
 
     /**

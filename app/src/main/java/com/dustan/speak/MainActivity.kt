@@ -3081,44 +3081,55 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                             .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                app.name, color = Ink, fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Image(
+                                painter = painterResource(app.iconRes),
+                                contentDescription = app.name,
+                                modifier = Modifier.size(44.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text("开源项目", color = Silver, fontSize = 11.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    app.name, color = Ink, fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    app.desc, color = Muted, fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            app.desc, color = Muted, fontSize = 13.sp,
-                            lineHeight = 19.sp
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            when {
-                                state.checking -> "正在确认最新版…"
-                                state.latest?.builtin == true ->
-                                    "未能确认最新版，以下为内置正式版 " +
-                                        "${state.latest.version}，可下载安装。"
-                                state.latestUnknown ->
-                                    "未能确认最新版，检查网络后重试。"
-                                state.installedVersion != null &&
-                                    state.latest != null &&
-                                    !Logic.isNewerVersion(
-                                        state.latest.version,
-                                        state.installedVersion
-                                    ) ->
-                                    "已安装 ${state.installedVersion}，已是最新版。"
-                                state.installedVersion != null ->
-                                    "已安装 ${state.installedVersion}，" +
-                                        "最新版 ${state.latest?.version ?: ""}。"
-                                else -> "最新版 ${state.latest?.version ?: ""}。"
-                            },
-                            color = if (state.latest?.builtin == true &&
-                                !state.checking
-                            ) WarnRed else Silver,
-                            fontSize = 13.sp
-                        )
+                        if (!state.checking &&
+                            state.latest?.builtin == true
+                        ) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "未能确认最新版，以下为内置正式版，可下载安装。",
+                                color = WarnRed, fontSize = 12.sp
+                            )
+                        } else if (!state.checking &&
+                            state.installedVersion != null &&
+                            state.latest != null &&
+                            !Logic.isNewerVersion(
+                                state.latest.version,
+                                state.installedVersion
+                            )
+                        ) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "已安装 ${state.installedVersion}，已是最新版。",
+                                color = Silver, fontSize = 12.sp
+                            )
+                        } else if (!state.checking &&
+                            state.installedVersion != null
+                        ) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "已安装 ${state.installedVersion}。",
+                                color = Silver, fontSize = 12.sp
+                            )
+                        }
                         if (state.downloading) {
                             Spacer(Modifier.height(10.dp))
                             Box(
@@ -3146,8 +3157,31 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                 color = Muted, fontSize = 13.sp
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when {
+                                    state.checking -> "正在确认最新版…"
+                                    state.latest != null ->
+                                        "${state.latest.version} · " +
+                                            Logic.formatSizeMb(
+                                                state.latest.fileSize
+                                            )
+                                    else -> "未能确认最新版"
+                                },
+                                color = Silver, fontSize = 13.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "源码", color = Muted, fontSize = 13.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        openUrl(context, app.sourceUrl)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             when {
                                 state.cancelling -> OpenAppPill("正在取消…") {}
                                 state.downloading -> OpenAppPill("取消下载") {
@@ -3155,7 +3189,7 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                 }
                                 state.readyFile != null -> {
                                     OpenAppPill("继续安装") { installReady(app) }
-                                    Spacer(Modifier.width(10.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     OpenAppPill("重新下载") { startDownload(app) }
                                 }
                                 state.checking -> OpenAppPill("确认中…") {}
@@ -3164,7 +3198,7 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                 }
                                 state.latest?.builtin == true -> {
                                     OpenAppPill("下载") { startDownload(app) }
-                                    Spacer(Modifier.width(10.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     OpenAppPill("重试") { checkLatest(app) }
                                 }
                                 state.installedVersion != null &&
@@ -3178,10 +3212,6 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                 state.installedVersion != null ->
                                     OpenAppPill("更新") { startDownload(app) }
                                 else -> OpenAppPill("下载") { startDownload(app) }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            OpenAppPill("GitHub 源码") {
-                                openUrl(context, app.sourceUrl)
                             }
                         }
                         if (state.message.isNotEmpty()) {
