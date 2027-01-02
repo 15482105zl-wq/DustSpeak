@@ -44,21 +44,21 @@ object OpenApps {
     val APPS = listOf(
         OpenApp(
             "dustskip", "DustSkip", "com.dustan.skipread", "DustSkip",
-            "跳广告、通知朗读、来电免打扰、运营商静默、Dust 岛",
+            "跳广告、通知朗读、Dust岛、来电免打扰、运营商静默（部分品牌）安卓8.0+；跳广告无障碍，来电、运营商需Shizuku，运营商需安卓13+。开源免费",
             setOf("a33024ce21dbac49fc7c23da9f1c7d1fbde188770b3bf24be6311c056fc6770e"),
             "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSkip@main/update/index.json",
             R.drawable.ic_app_dustskip
         ),
         OpenApp(
             "dustgo", "DustGo", "com.dustan.go", "DustGo",
-            "一键检测安装谷歌三件套缺哪个装哪个",
+            "谷歌框架助手：检测谷歌三件套缺哪个、装得对不对，引导安装并自检；华为鸿蒙有 GBox / GSpace。安卓 12 及以上。开源免费",
             setOf("d869fc8a31bb996645310fe93855f2cb8a802254fcdf8f7b1d43ee0d44c06d49"),
             "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustGo@mirror/index.json",
             R.drawable.ic_app_dustgo
         ),
         OpenApp(
             "dustora", "DustOra", "com.dustan.dustora", "DustOra",
-            "输入法离线语音手写整句",
+            "本地 AI 输入法：九键、14 键、26 键，离线语音、手写、整句联想，模型按需下载。安卓 9.0+。开源免费",
             setOf("c95a5636c8092fc4e51130e6d6cf9e907e08e85590026ced3e5f5aac691bb563"),
             "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustOra@main/update/latest.json",
             R.drawable.ic_app_dustora

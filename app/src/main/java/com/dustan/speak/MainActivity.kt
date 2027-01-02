@@ -3090,22 +3090,41 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    app.name, color = Ink, fontSize = 16.sp,
+                                    when {
+                                        state.checking -> app.name
+                                        state.latest != null ->
+                                            "${app.name} ${state.latest.version} · " +
+                                                Logic.formatSizeMb(
+                                                    state.latest.fileSize
+                                                )
+                                        else -> app.name
+                                    },
+                                    color = Ink, fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    app.desc, color = Muted, fontSize = 13.sp,
-                                    lineHeight = 18.sp
-                                )
+                                if (state.checking) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        "正在确认最新版…",
+                                        color = Silver, fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            app.desc, color = Muted, fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
                         if (!state.checking &&
                             state.latest?.builtin == true
                         ) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "未能确认最新版，以下为内置正式版，可下载安装。",
+                                "未能确认最新版，以下为内置正式版 " +
+                                    "${state.latest.version} · " +
+                                    Logic.formatSizeMb(state.latest.fileSize) +
+                                    "，可下载安装。",
                                 color = WarnRed, fontSize = 12.sp
                             )
                         } else if (!state.checking &&
@@ -3159,29 +3178,6 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                when {
-                                    state.checking -> "正在确认最新版…"
-                                    state.latest != null ->
-                                        "${state.latest.version} · " +
-                                            Logic.formatSizeMb(
-                                                state.latest.fileSize
-                                            )
-                                    else -> "未能确认最新版"
-                                },
-                                color = Silver, fontSize = 13.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                "源码", color = Muted, fontSize = 13.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        openUrl(context, app.sourceUrl)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
                             when {
                                 state.cancelling -> OpenAppPill("正在取消…") {}
                                 state.downloading -> OpenAppPill("取消下载") {
@@ -3213,6 +3209,16 @@ private fun OpenAppsDialog(onDismiss: () -> Unit) {
                                     OpenAppPill("更新") { startDownload(app) }
                                 else -> OpenAppPill("下载") { startDownload(app) }
                             }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "查看源码", color = Muted, fontSize = 13.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        openUrl(context, app.sourceUrl)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
                         }
                         if (state.message.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))

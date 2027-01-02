@@ -1084,13 +1084,13 @@ class LogicTest {
             OpenApps.APPS.map { it.name }
         )
         assertEquals(
-            "跳广告、通知朗读、来电免打扰、运营商静默、Dust 岛",
+            "跳广告、通知朗读、Dust岛、来电免打扰、运营商静默（部分品牌）安卓8.0+；跳广告无障碍，来电、运营商需Shizuku，运营商需安卓13+。开源免费",
             OpenApps.APPS[0].desc
         )
         assertEquals(
-            "一键检测安装谷歌三件套缺哪个装哪个",
+            "谷歌框架助手：检测谷歌三件套缺哪个、装得对不对，引导安装并自检；华为鸿蒙有 GBox / GSpace。安卓 12 及以上。开源免费",
             OpenApps.APPS[1].desc
         )
-        assertEquals("输入法离线语音手写整句", OpenApps.APPS[2].desc)
+        assertEquals("本地 AI 输入法：九键、14 键、26 键，离线语音、手写、整句联想，模型按需下载。安卓 9.0+。开源免费", OpenApps.APPS[2].desc)
     }
 }
