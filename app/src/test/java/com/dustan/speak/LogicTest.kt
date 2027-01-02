@@ -985,7 +985,7 @@ class LogicTest {
                 "DustGo-1.0.28.apk", "other.txt"
             ),
             keepNames = setOf("DustSkip-1.7.20.apk", "DustGo-1.0.28.apk"),
-            appPrefixes = listOf("DustSkip", "DustGo", "DustOra")
+            appPrefixes = listOf("DustOra", "DustSkip", "DustGo")
         )
         assertEquals(
             listOf(
@@ -1080,17 +1080,17 @@ class LogicTest {
         assertEquals("83.5 MB", Logic.formatSizeMb(87542284))
         assertEquals("", Logic.formatSizeMb(0))
         assertEquals(
-            listOf("DustSkip", "DustGo", "DustOra"),
+            listOf("DustOra", "DustSkip", "DustGo"),
             OpenApps.APPS.map { it.name }
         )
         assertEquals(
             "跳广告、通知朗读、Dust岛、来电免打扰、运营商静默（部分品牌）安卓8.0+；跳广告无障碍，来电、运营商需Shizuku，运营商需安卓13+。开源免费",
-            OpenApps.APPS[0].desc
+            OpenApps.APPS[1].desc
         )
         assertEquals(
             "谷歌框架助手：检测谷歌三件套缺哪个、装得对不对，引导安装并自检；华为鸿蒙有 GBox / GSpace。安卓 12 及以上。开源免费",
-            OpenApps.APPS[1].desc
+            OpenApps.APPS[2].desc
         )
-        assertEquals("本地 AI 输入法：九键、14 键、26 键，离线语音、手写、整句联想，模型按需下载。安卓 9.0+。开源免费", OpenApps.APPS[2].desc)
+        assertEquals("本地 AI 输入法：九键、14 键、26 键，离线语音、手写、整句联想，模型按需下载。安卓 9.0+。开源免费", OpenApps.APPS[0].desc)
     }
 }

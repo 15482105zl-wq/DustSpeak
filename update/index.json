@@ -1,9 +1,9 @@
 {
-    "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.25/DustSpeak-1.0.25.apk",
+    "downloadUrl": "https://github.com/15482105zl-wq/DustSpeak/releases/download/v1.0.26/DustSpeak-1.0.26.apk",
     "fileSize": 6759941,
     "mirrorDownloadUrl": "https://cdn.jsdelivr.net/gh/15482105zl-wq/DustSpeak@mirror/dustspeak.apk",
-    "notes": "我们的开源应用介绍改长介绍。",
-    "sha256": "7c804f039b8af77a16d6ed41c729dc3bbf06c8b55f5fe47ddac42b72cec8a526",
-    "versionCode": 10025,
-    "versionName": "1.0.25"
+    "notes": "我们的开源应用顺序统一。",
+    "sha256": "952a99749eee62931367013ac14b6b7a850fda38fbf5288acab76c38829a0769",
+    "versionCode": 10026,
+    "versionName": "1.0.26"
 }
